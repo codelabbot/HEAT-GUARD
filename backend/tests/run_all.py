@@ -23,6 +23,7 @@ TEST_MODULES = [
     "ml.tests.test_edge_export",
     "ml.tests.test_dsp",
     "ml.tests.test_alert_engine",
+    "ml.tests.test_cpp_alert_parity",
     "ml.tests.test_evaluation",
     "backend.tests.test_backend",
     "backend.tests.test_safety_and_security",

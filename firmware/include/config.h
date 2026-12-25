@@ -121,4 +121,14 @@ static constexpr float HG_BASELINE_DURATION_SEC = 60.0f;
 static constexpr uint32_t HG_BASELINE_MIN_SAMPLES = 20U;
 static constexpr float HG_BASELINE_MAX_MOTION_G = 0.25f;
 
+// PROVISIONAL power management, duty-cycled sensing, deep sleep & offline buffer
+// (All constants pending docs/patent_application.pdf and bench PPK2/multimeter measurement.)
+static constexpr uint32_t HG_DUTY_NORMAL_PERIOD_MS = 100U;      // 10 Hz low-power sensing in Stage 0 cool rest
+static constexpr uint32_t HG_DUTY_ACTIVE_PERIOD_MS = 10U;       // 100 Hz full sensing on Stage >= 1 / fall / warm ambient
+static constexpr float HG_DUTY_WAKE_AMBIENT_C = 32.0f;          // Raise to 100 Hz above 32 C ambient
+static constexpr uint32_t HG_DEEP_SLEEP_IDLE_SEC = 300U;        // Enter deep sleep only if sustained cool rest >= 5 min
+static constexpr uint32_t HG_DEEP_SLEEP_WAKE_SEC = 10U;         // Timer wakeup interval in deep sleep (10 s)
+static constexpr uint32_t HG_OFFLINE_BUFFER_CAPACITY = 128U;    // Fixed static ring buffer (~3.5 kB RAM, zero heap)
+static constexpr float HG_BATTERY_CAPACITY_MAH = 500.0f;        // PROVISIONAL assumed LiPo capacity (estimate only!)
+
 #endif  // HEATGUARD_CONFIG_H

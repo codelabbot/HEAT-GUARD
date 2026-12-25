@@ -1,43 +1,56 @@
 # HeatGuard AI — PlatformIO ESP32-S3 Firmware
 
-> **STATUS & HONESTY DISCLOSURE (Rule 1 & Rule 3):**
-> - **Compilation in sandbox:** **NOT COMPILED** — neither PlatformIO (`pio`) nor a C++ compiler (`g++`/`gcc`/`clang++`) is installed in this sandbox. No flash/RAM byte counts are reported or estimated here.
-> - **Hardware testing:** **NO hardware testing** has been performed.
-> - **Data source:** `MOCK_SENSORS=1` replays 32 real rows verbatim from `data/raw/heat_stroke_band__GOOD_dataset.xlsx`, which is a **synthetically generated** dataset (not clinically measured).
+> **CRITICAL HONESTY DISCLOSURE (Rule 1, Rule 2, Rule 4):**
+> - **PlatformIO build status:** **NOT BUILT HERE** — neither `pio`/`platformio` nor any C++ compiler (`g++`/`gcc`/`clang++`/`cl`) is installed on this machine. **No Flash/RAM byte numbers are claimed or invented.** Run `pio run` locally to record exact Flash/RAM usage.
+> - **Edge model merged:** [model_data.h](model_data.h) matches the freshly trained `models/edge_mlp.json` from `python -m ml.train` (`568 B` raw INT8 weights+biases, `100.00%` Float32/INT8 agreement on 5 held-out synthetic test users; TFLM tensor arena `< 20 kB` remains `UNVERIFIED`).
+> - **Patent status:** `docs/patent_application.pdf` is **not present** — GPIO pins, DSP/fall thresholds, duty-cycle timings, deep-sleep intervals, SOS layout, and CRC-16 variant remain **`PROVISIONAL`**.
+> - **Data source:** `MOCK_SENSORS=1` replays 32 verbatim rows from the **SYNTHETIC** dataset (`data/raw/heat_stroke_band__GOOD_dataset.xlsx`).
 
-## Dual-Core Non-Blocking Architecture
-- **Core 1 (`sensingTask`, 100 Hz / 10 ms period via `vTaskDelayUntil`):** Reads all active sensors behind pure virtual interfaces, runs `BandpassFilterPort`, `NLMSFilterPort`, `FallDetectorPort` (100 Hz), and `BaselineCalibratorPort` + `TempRateEstimator` (1 Hz), then writes a spinlock-guarded `SensorSnapshot` (`portMUX_TYPE`).
-- **Core 0 (`inferenceTask`, 0.5 Hz / 2000 ms period via `vTaskDelayUntil`):** Reads `SensorSnapshot`, runs `heatguard_edge_predict_int8()` from [model_data.h](model_data.h) on the exact 5 inputs, updates `AlertEnginePort` (fusion, EMA offset, cloud-lost, 6 s confirmation, 12 s hysteresis, 15 s dead-man, cancel button, 26-byte SOS packet with CRC-16), and invokes `ILoRaRadio::sendPacket()` on SOS.
-- **Zero blocking `delay()` calls** anywhere in `include/` or `src/`.
+## Architecture & Power Modules (Zero `delay()`, Zero Heap)
+- **Core 1 (`sensingTask`):** reads sensors via pure virtual interfaces, runs `BandpassFilterPort`, `NLMSFilterPort`, `PpgHeartRateEstimatorPort`, `FallDetectorPort`, `BaselineCalibratorPort`, and `TempRateEstimator`. Sensing period dynamically adapts via `PowerManager` (`100 Hz` full active on Stage ≥ 1 / warm ambient / fall / uncalibrated vs. `10 Hz` in Stage 0 cool rest).
+- **Core 0 (`inferenceTask`, every `2 s`):** runs `heatguard_edge_predict_int8()` ([model_data.h](model_data.h)), updates `AlertEnginePort` ([alert_engine_port.h](include/alert_engine_port.h) — synced with Python `ml/alert_engine.py`!), pushes offline records into `OfflineRingBuffer` ([offline_buffer.h](include/offline_buffer.h), static `128`-entry ring buffer, overwrite-oldest), and triggers `ILoRaRadio::sendPacket()` on SOS.
+- **Deep sleep ([power_manager.h](include/power_manager.h)):** enters `esp_deep_sleep_start()` **only** after sustained Stage 0 cool rest (`HG_DEEP_SLEEP_IDLE_SEC = 300 s`, `PROVISIONAL`), waking on `10 s` timer or active-LOW button. **Never** sleeps during Stage ≥ 1 or fall.
 
-## Hardware Mapping (User-Confirmed vs. Stubbed)
-| Interface | User-Confirmed Hardware (`esp32s3_hardware`) | Unconfirmed / Stubbed | `MOCK_SENSORS=1` |
-| --- | --- | --- | --- |
-| `IBodyTempSensor` | `Max30205Driver` (I²C `0x48`) | — | Replays `body_temp_c` |
-| `IAmbientSensor` | `Sht31Driver` (I²C `0x44`, non-blocking `16 ms` state machine + CRC-8) | — | Replays `ambient_temp_c` (`humidity_pct` synthetic `50%`) |
-| `IPpgSensor` | `Max30101Driver` (I²C `0x57`, non-blocking FIFO read) | — | Synthetic sine PPG at row's `heart_rate_bpm` |
-| `IGsrSensor` | `GsrAdcDriver` (ADC1 `GPIO1`, provisional scaling) | — | Synthetic `2.5 µS` |
-| `IImuSensor` | — | `StubImuSensor` (`MPU6050` not confirmed) | Synthetic stationary `1 g` |
-| `IGpsModule` | — | `StubGpsModule` (`NEO-6M` not confirmed) | Replays lat/lon/sats (gated off until Stage 2) |
-| `ILoRaRadio` | — | `StubLoRaRadio` (`SX1278` not confirmed) | Logs hex 26-byte SOS packet to Serial |
+## Battery Life Estimate (`ESTIMATE — NOT MEASURED ON HARDWARE`)
+> **Do not treat these figures as measured performance.** Actual battery life must be measured with a Nordic PPK2 or precision bench multimeter across every operating mode.
 
-> Note: `MLX90614`, `DS18B20`, `DHT22`, `BME280`, and `MAX30102` (named in the dataset `Data_Dictionary`) were **not** implemented because you confirmed owning `MAX30205`, `SHT31-D`, `MAX30101`, and `GSR`.
+Formula: `Hours = (C_mAh × 0.85 usable factor) / I_avg_mA` assuming a `500 mAh` LiPo (`HG_BATTERY_CAPACITY_MAH`, `PROVISIONAL`):
 
-## Local Build & Flash/RAM Report
-Run on a machine with PlatformIO installed:
+| Assumed Mode Mix | Assumed Avg Current (`mA`) | Estimated Runtime (`h`) | Status |
+| --- | ---: | ---: | --- |
+| Continuous `FULL_ACTIVE` (`100 Hz` + PPG LEDs + active MCU, no Wi-Fi) | `~45 mA` (datasheet rough guess) | `~9.4 h` | **ESTIMATE** |
+| Mixed duty-cycled (`10 Hz` rest + `2 s` INT8 infer + periodic sleep) | `~12–18 mA` (rough guess) | `~24–35 h` | **ESTIMATE** |
+| Sustained `DEEP_SLEEP` (`10 s` wake duty cycle, Wi-Fi/GPS off) | `~0.5–2 mA` (rough guess) | `~210–850 h` | **ESTIMATE** |
 
+## C++ vs. Python AlertEngine Parity
+Static parity check (`ml/tests/test_cpp_alert_parity.py`) verified exact constant equality and fixed 3 real divergences found in `alert_engine_port.h`:
+1. Direct de-escalation drop (`current_stage_ = candidate;`) matching Python `ml/alert_engine.py` (previously stepped down 1 stage at a time).
+2. `else if (cand_u < cur_u)` exit guard matching Python `elif candidate < current:`.
+3. Float epsilon tolerance (`- 1.0e-5f`) on `6 s`, `12 s`, and `15 s` timers.
+
+Run host C++ parity test locally (when `g++` is installed):
+```bash
+cd firmware/tests
+g++ -std=c++17 -Wall -Wextra -I../include test_alert_engine_parity.cpp -o test_alert_engine_parity
+./test_alert_engine_parity alert_parity_vectors.csv
+```
+*(Host C++ compilation/execution was **SKIPPED** here because no C++ compiler is installed.)*
+
+## Local PlatformIO Build (Record Real Flash/RAM Here)
 ```bash
 cd firmware
-pio run -e esp32s3_mock      # Default: replays dataset rows
-pio run -e esp32s3_hardware  # MAX30205 + SHT31-D + MAX30101 + GSR ADC (+ stubs)
+pio run -e esp32s3_mock
+pio run -e esp32s3_hardware
 ```
 
-`pio run` will output the exact ESP32-S3 **Flash** and **RAM** usage. Verify pin assignments in [config.h](include/config.h) (`PIN_I2C_SDA=8`, `PIN_I2C_SCL=9`, `PIN_GSR_ADC=1`, `PIN_CANCEL_BUTTON=0` — **PROVISIONAL**) before powering hardware.
-
-## Caveats Before Hardware Bench Testing
-- `Max30101Driver` drains up to 4 FIFO samples per 10 ms Core 1 tick non-blockingly; Core 1 runs `BandpassFilterPort` → `NLMSFilterPort` → `PpgHeartRateEstimatorPort` (`40–200 BPM` adaptive peak detector with `3 s` finger-off timeout) → `BaselineCalibratorPort` (`60 s`) to produce live `heart_rate_bpm` and `hr_delta_bpm`. Optical LED drive and `HG_PPG_MIN_PEAK_AMP` still need bench tuning on your wrist strap.
-- `HG_SKIN_TO_CORE_OFFSET_C` defaults to `0.0f` in [config.h](include/config.h) — calibrate against a reference core-temp measurement before interpreting `MAX30205` readings as core temperature.
-- `GsrAdcDriver` uses a provisional linear voltage-to-µS scaling (`HG_GSR_US_PER_VOLT`) until calibrated against precision resistors.
-- See [docs/hardware_bringup.md](../docs/hardware_bringup.md) for wiring, `ok=[T A P G]` diagnostics, and Serial bench commands (`r`, `c`, `f`).
-- `BaselineCalibratorPort` uses a lightweight running mean (zero heap sorting) instead of the 10% trimmed mean used in Python `src/heatguard/dsp.py`.
-- `model_data.h` uses the pure ANSI-C INT8 runner (`568 B` raw weights+biases). If you switch to TFLite Micro later, measure `interpreter->arena_used_bytes()` on the ESP32-S3 directly.
+## Untested on Hardware Checklist
+- [ ] `pio run -e esp32s3_mock` and `pio run -e esp32s3_hardware` compilation & exact Flash/RAM byte counts
+- [ ] `MAX30205` I²C `0x48` accuracy & skin-to-core offset calibration (`HG_SKIN_TO_CORE_OFFSET_C` still `0.0f`)
+- [ ] `SHT31-D` I²C `0x44` temperature/RH readout & CRC-8 error recovery
+- [ ] `MAX30101` I²C `0x57` optical LED drive, wrist contact SNR, and `PpgHeartRateEstimatorPort` vs. chest ECG
+- [ ] `GSR` ADC1 `GPIO1` calibration curve (`HG_GSR_US_PER_VOLT`)
+- [ ] `MPU6050`, `NEO-6M`, `SX1278` (currently unconfirmed stubs)
+- [ ] Real deep-sleep wakeup latency, RTC persistence across sleep cycles, and `PPK2` current draw
+- [ ] FreeRTOS task stack high-water marks (`uxTaskGetStackHighWaterMark`) and Core 1 timing jitter
+- [ ] Offline ring buffer overflow & reconnection flush against live MQTT/REST broker
+- [ ] TFLite Micro `interpreter->arena_used_bytes() < 20 kB` (if migrating from pure-C INT8 runner)

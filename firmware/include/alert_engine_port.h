@@ -212,30 +212,29 @@ public:
             } else {
                 esc_elapsed_s_ += dt;
             }
-            if (esc_elapsed_s_ >= HG_CONFIRMATION_SEC) {
+            if (esc_elapsed_s_ >= (HG_CONFIRMATION_SEC - 1.0e-5f)) {
                 current_stage_ = pending_esc_stage_;
                 has_pending_esc_ = false;
                 esc_elapsed_s_ = 0.0f;
-                if (current_stage_ == AlertStagePort::STAGE_3_SOS) {
+                if (current_stage_ == AlertStagePort::STAGE_3_SOS && !cancelled_for_episode_ && !sos_sent_for_episode_) {
                     entered_stage3_this_tick = true;
                     deadman_active_ = true;
                     deadman_elapsed_s_ = 0.0f;
-                    sos_sent_for_episode_ = false;
-                    cancelled_for_episode_ = false;
                 }
             }
-        } else {
+        } else if (cand_u < cur_u) {
             has_pending_esc_ = false;
             esc_elapsed_s_ = 0.0f;
-            if (cur_u > 0U && canExitStage(current_stage_, d.sfinal, inp.core_temp_c, inp.early_drift, inp.fall_detected)) {
+            if (canExitStage(current_stage_, d.sfinal, inp.core_temp_c, inp.early_drift, inp.fall_detected)) {
                 if (!deesc_pending_) {
                     deesc_pending_ = true;
                     deesc_elapsed_s_ = 0.0f;
                 } else {
                     deesc_elapsed_s_ += dt;
                 }
-                if (deesc_elapsed_s_ >= HG_HYSTERESIS_SEC) {
-                    current_stage_ = static_cast<AlertStagePort>(cur_u - 1U);
+                if (deesc_elapsed_s_ >= (HG_HYSTERESIS_SEC - 1.0e-5f)) {
+                    // Match Python ml/alert_engine.py: drop directly to candidate after 12 s exit hysteresis.
+                    current_stage_ = candidate;
                     deesc_pending_ = false;
                     deesc_elapsed_s_ = 0.0f;
                     if (current_stage_ != AlertStagePort::STAGE_3_SOS) {
@@ -249,6 +248,11 @@ public:
                 deesc_pending_ = false;
                 deesc_elapsed_s_ = 0.0f;
             }
+        } else {
+            has_pending_esc_ = false;
+            esc_elapsed_s_ = 0.0f;
+            deesc_pending_ = false;
+            deesc_elapsed_s_ = 0.0f;
         }
 
         // 4. 15 s dead-man countdown, cancel button, and 26-byte SOS packet
@@ -261,7 +265,7 @@ public:
                 if (!entered_stage3_this_tick) {
                     deadman_elapsed_s_ += dt;
                 }
-                if (deadman_elapsed_s_ >= HG_DEADMAN_COUNTDOWN_SEC) {
+                if (deadman_elapsed_s_ >= (HG_DEADMAN_COUNTDOWN_SEC - 1.0e-5f)) {
                     sos_sent_for_episode_ = true;
                     deadman_active_ = false;
                     d.sos_triggered = true;

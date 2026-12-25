@@ -23,6 +23,8 @@
 #include "config.h"
 #include "dsp_port.h"
 #include "model_data.h"
+#include "offline_buffer.h"
+#include "power_manager.h"
 #include "sensor_interfaces.h"
 
 #if MOCK_SENSORS
@@ -80,8 +82,11 @@ static BaselineCalibratorPort g_baseline;
 static FallDetectorPort g_fall_detector;
 static TempRateEstimator g_temp_rate;
 
-// Core 0 alert state (owned exclusively by Core 0 task)
+// Core 0 alert, power management & offline buffer state (zero heap allocation)
 static AlertEnginePort g_alert_engine;
+static PowerManager g_power_mgr;
+static OfflineRingBuffer<HG_OFFLINE_BUFFER_CAPACITY> g_offline_buf;
+static volatile uint32_t g_sensing_period_ms = HG_DUTY_ACTIVE_PERIOD_MS;
 static volatile bool g_gps_requested = false;
 static volatile bool g_reset_baseline_req = false;
 static volatile bool g_cancel_req = false;
@@ -89,7 +94,6 @@ static volatile bool g_sim_fall_bench = false;
 
 static void sensingTask(void* /*pv*/) {
     TickType_t last_wake = xTaskGetTickCount();
-    const TickType_t period_ticks = pdMS_TO_TICKS(HG_SENSING_PERIOD_MS);  // 10 ms = 100 Hz
     uint32_t tick_counter = 0U;
 
     SensorSnapshot local{};
@@ -205,7 +209,8 @@ static void sensingTask(void* /*pv*/) {
         g_shared_snapshot = local;
         portEXIT_CRITICAL(&g_snapshot_mux);
 
-        vTaskDelayUntil(&last_wake, period_ticks);
+        const uint32_t cur_period_ms = g_sensing_period_ms;
+        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(cur_period_ms));
     }
 }
 
@@ -266,16 +271,42 @@ static void inferenceTask(void* /*pv*/) {
         // Patent keeps GPS off until Stage 2
         g_gps_requested = (static_cast<uint8_t>(dec.stage) >= static_cast<uint8_t>(AlertStagePort::STAGE_2_HIGH));
 
+        // Duty-cycled sensing + offline ring buffer
+        g_sensing_period_ms = g_power_mgr.update(
+            HG_INFERENCE_PERIOD_MS,
+            static_cast<uint8_t>(dec.stage),
+            snap.ambient_temp_c,
+            dec.sfinal,
+            snap.fall_detected,
+            snap.baseline_ready);
+
+        if (dec.cloud_offline) {
+            OfflineRecord rec{};
+            rec.timestamp_ms = snap.timestamp_ms;
+            rec.body_temp_c = snap.body_temp_c;
+            rec.ambient_temp_c = snap.ambient_temp_c;
+            rec.temp_rise_rate_c_per_min = snap.temp_rise_rate_c_per_min;
+            rec.heart_rate_bpm = snap.heart_rate_bpm;
+            rec.hr_delta_bpm = snap.hr_delta_bpm;
+            rec.sfinal = dec.sfinal;
+            rec.stage = static_cast<uint8_t>(dec.stage);
+            rec.flags = (snap.fall_detected ? 0x01U : 0x00U) | (dec.sos_triggered ? 0x02U : 0x00U) | 0x04U;
+            g_offline_buf.push(rec);
+        }
+
         if (dec.sos_triggered && g_lora != nullptr) {
             g_lora->sendPacket(dec.sos_packet, HG_SOS_PACKET_SIZE);
         }
 
         Serial.printf(
-            "[CORE0] t=%.1fs mode=%s n=%lu Tb=%.2f Ta=%.2f RH=%.1f GSR=%.2fuS dT=%.3f "
+            "[CORE0] t=%.1fs mode=%s pwr=%u buf=%u/%u n=%lu Tb=%.2f Ta=%.2f RH=%.1f GSR=%.2fuS dT=%.3f "
             "HR=%.1f Base=%.1f(rdy=%u) dHR=%.1f P_edge=%.4f SFinal=%.4f stg=%u dm=%.1fs "
             "fall=%u ok=[T:%u A:%u P:%u G:%u]%s\n",
             ain.timestamp_s,
             snap.mock_mode ? "MOCK" : "HW",
+            static_cast<unsigned>(g_power_mgr.mode()),
+            static_cast<unsigned>(g_offline_buf.size()),
+            static_cast<unsigned>(g_offline_buf.capacity()),
             static_cast<unsigned long>(snap.sample_count),
             snap.body_temp_c,
             snap.ambient_temp_c,
@@ -297,7 +328,11 @@ static void inferenceTask(void* /*pv*/) {
             snap.gsr_ok ? 1U : 0U,
             dec.sos_triggered ? " SOS_TX" : "");
 
-        vTaskDelayUntil(&last_wake, period_ticks);
+        // Only enter deep sleep after sustained cool rest in Stage 0 (never in elevated risk/fall).
+        g_power_mgr.enterDeepSleepIfAllowed(static_cast<uint8_t>(dec.stage), snap.fall_detected);
+
+        const uint32_t cur_period_ms = g_sensing_period_ms;
+        vTaskDelayUntil(&last_wake, pdMS_TO_TICKS(cur_period_ms));
     }
 }
 
