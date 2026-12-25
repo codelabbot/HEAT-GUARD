@@ -59,6 +59,37 @@ export function ModelInfoPage({ apiKey }: { apiKey?: string }) {
 
       <section className="rounded-2xl border border-slate-300 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
         <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
+          Model Inputs &amp; Outputs (In Simple Words)
+        </h2>
+        <div className="mt-3 grid gap-4 md:grid-cols-2">
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+              5 Inputs the AI Reads
+            </h3>
+            <ul className="mt-2 space-y-1.5 text-sm">
+              <li><strong>Body Temperature (`body_temp_c`):</strong> Estimated core temperature in °C (not raw skin temp).</li>
+              <li><strong>Outside Temperature (`ambient_temp_c`):</strong> Air temperature around the person in °C.</li>
+              <li><strong>Temperature Rising Speed (`temp_rise_rate_c_per_min`):</strong> How fast body temp is climbing each minute.</li>
+              <li><strong>Heart Rate (`heart_rate_bpm`):</strong> Current pulse in beats per minute.</li>
+              <li><strong>Extra Pulse Above Rest (`hr_delta_bpm`):</strong> Current pulse minus calm resting pulse.</li>
+            </ul>
+          </div>
+          <div>
+            <h3 className="text-xs font-bold uppercase tracking-wider text-slate-600 dark:text-slate-400">
+              Simple Outputs the AI Gives
+            </h3>
+            <ul className="mt-2 space-y-1.5 text-sm">
+              <li><strong>Heat-Stroke Risk Chance (`0%–100%`):</strong> How likely elevated heat risk is right now (synthetic demo).</li>
+              <li><strong>Device AI vs. Cloud AI:</strong> Combines the tiny band model (`568 B` INT8) with the cloud model.</li>
+              <li><strong>Warning Stage (`0–3`):</strong> Normal → Caution → High Risk → SOS Emergency.</li>
+              <li><strong>Simple Action / SOS:</strong> Drink water, rest in shade, or 15 s SOS countdown with Cancel.</li>
+            </ul>
+          </div>
+        </div>
+      </section>
+
+      <section className="rounded-2xl border border-slate-300 bg-white p-5 shadow-sm dark:border-slate-700 dark:bg-slate-900">
+        <h2 className="text-lg font-bold text-slate-900 dark:text-slate-100">
           Selected Model: <span className="font-mono text-blue-700 dark:text-blue-400">{info.selected_best_model}</span>
         </h2>
         <p className="mt-1 text-xs text-slate-600 dark:text-slate-400">

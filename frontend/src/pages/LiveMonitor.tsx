@@ -10,6 +10,7 @@ import {
   ReferenceLine,
 } from "recharts";
 import { RiskGauge } from "../components/RiskGauge";
+import { SimpleCheckCard } from "../components/SimpleCheckCard";
 import { StageBanner } from "../components/StageBanner";
 import { DisconnectedState, EmptyState } from "../components/StateViews";
 import type { HistoryEntry, PredictResponse } from "../types";
@@ -73,6 +74,8 @@ export function LiveMonitor({
         disconnected={!connected}
         cloudOffline={alert?.cloud_offline}
       />
+
+      <SimpleCheckCard />
 
       {deadman && !stale && connected && (
         <div
