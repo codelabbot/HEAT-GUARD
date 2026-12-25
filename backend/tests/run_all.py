@@ -21,6 +21,7 @@ TEST_MODULES = [
     "ml.tests.test_data",
     "ml.tests.test_features",
     "ml.tests.test_edge_export",
+    "ml.tests.test_hardware_model",
     "ml.tests.test_dsp",
     "ml.tests.test_alert_engine",
     "ml.tests.test_cpp_alert_parity",

@@ -8,25 +8,25 @@
   "raw_quantized_bytes": 568,
   "raw_quantized_kb": 0.5546875,
   "under_10kb_weights": true,
-  "c_header_source_bytes": 6771,
+  "c_header_source_bytes": 6553,
   "float_test_metrics": {
     "recall": 0.9968253968253968,
-    "precision": 0.9781931464174455,
-    "f1": 0.9874213836477987,
-    "pr_auc": 0.9996965027680613,
-    "roc_auc": 0.9998682560931557,
-    "brier": 0.0055585318871175906
+    "precision": 0.9874213836477987,
+    "f1": 0.9921011058451816,
+    "pr_auc": 0.9998399167461357,
+    "roc_auc": 0.9999320031448545,
+    "brier": 0.004685461427995167
   },
   "int8_test_metrics": {
     "recall": 0.9968253968253968,
-    "precision": 0.9781931464174455,
-    "f1": 0.9874213836477987,
-    "pr_auc": 0.9996783577348105,
-    "roc_auc": 0.9998661311914323,
-    "brier": 0.00538530345553817
+    "precision": 0.9874213836477987,
+    "f1": 0.9921011058451816,
+    "pr_auc": 0.9998299972996474,
+    "roc_auc": 0.9999320031448545,
+    "brier": 0.004537167049424775
   },
-  "max_abs_prob_diff": 0.05083448427360521,
-  "mean_abs_prob_diff": 0.000645135588918444,
+  "max_abs_prob_diff": 0.032846017992865434,
+  "mean_abs_prob_diff": 0.000617064071161431,
   "prediction_agreement_pct": 100.0,
   "header_path": "firmware/model_data.h",
   "calibration_users": [

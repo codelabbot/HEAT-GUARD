@@ -137,16 +137,16 @@ def test_every_alert_stage_and_sos_decode_via_api() -> None:
         "device_id": "STG_U",
         "user_id": "STG_U",
         "body_temp_c": 38.45,
-        "ambient_temp_c": 37.0,
+        "ambient_temp_c": 38.0,
         "temp_rise_rate_c_per_min": 0.05,
-        "heart_rate_bpm": 122.0,
-        "hr_delta_bpm": 55.0,
+        "heart_rate_bpm": 125.0,
+        "hr_delta_bpm": 58.0,
     }
     stage1_seen = False
     for ts in [2.0, 4.0, 6.0, 8.0, 10.0, 12.0]:
         r1 = client.post("/predict", json={**caution_sample, "timestamp_sec": ts})
         assert r1.status_code == 200
-        if r1.json()["alert"]["stage_name"] == "STAGE_1_CAUTION" or r1.json()["alert"]["candidate_stage"] >= 1:
+        if r1.json()["alert"]["stage_name"] == "STAGE_1_CAUTION":
             stage1_seen = True
     assert stage1_seen
 
