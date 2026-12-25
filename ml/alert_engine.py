@@ -4,7 +4,7 @@ Designed with zero third-party dependencies so every equation, timer, flag, and
 bitfield maps 1-to-1 to ESP32 C++ firmware later.
 
 PROVISIONAL-SPEC NOTE (Rule 1 & Rule 2):
-`docs/patient_application_base_.pdf` (sections 5.6–5.8) is NOT present in this
+`docs/patent_application.pdf` (sections 5.6–5.8) is NOT present in this
 workspace. Every rule specified directly in the user prompt is implemented
 literally below. Any detail that would normally come from patent sections
 5.6–5.8 (exact 26-byte SOS field layout, CRC-16 variant, early-drift default

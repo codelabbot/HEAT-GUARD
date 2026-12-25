@@ -5,7 +5,7 @@ ESP32 C++ firmware later. Uses only Python stdlib, NumPy, and SciPy (coefficient
 design only; filtering itself runs via direct-form II transposed biquads).
 
 PROVISIONAL-SPEC NOTE (Rule 1 & Rule 2):
-- `docs/patient_application_base_.pdf` (sections 5.3 and 5.7) is NOT present in
+- `docs/patent_application.pdf` (sections 5.3 and 5.7) is NOT present in
   this workspace. All numerical thresholds, filter cutoffs, orders, NLMS step
   size/tap counts, and fall-detection windows are PROVISIONAL engineering
   defaults parameterized in `configs/default.yaml` and must be checked against

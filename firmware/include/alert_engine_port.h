@@ -7,10 +7,10 @@
 #include "config.h"
 
 // ============================================================================
-// Header-only C++17 port of src/heatguard/alert_engine.py (mirrors logic 1-to-1).
+// Header-only C++17 port of ml/alert_engine.py (mirrors logic 1-to-1).
 //
 // PROVISIONAL NOTE (Rule 1 & Rule 2):
-//   `docs/patient_application_base_.pdf` (§5.6–§5.8) is not yet in this repo.
+//   `docs/patent_application.pdf` (§5.6–§5.8) is not yet in this repo.
 //   The 26-byte SOS packet layout and CRC-16/CCITT-FALSE variant match the
 //   Python reference and are marked PROVISIONAL pending review of the PDF.
 // ============================================================================

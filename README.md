@@ -6,66 +6,111 @@
 >
 > **Private / Local Only (Rule 5):** Do not push to any public repository. No secrets or real SMS credentials are stored in code.
 
-Merged HeatGuard AI wearable prototype combining:
-- **Repo B base:** leak-free 5-feature binary ML pipeline (`20 dev / 5 held-out test users`, train-only scalers), selected `models/logistic_regression.joblib`, noise-augmented INT8 `EdgeMLP` (`firmware/model_data.h`), DSP & 3-phase IMU fall detector, alert fusion state machine with 26-byte CRC-16 SOS packet, MQTT handler, mock SMS, and ESP32-S3 dual-core PlatformIO firmware.
-- **Repo A ported modules:** `PersonalCalibrationEngine` (20-min resting baseline + pause-on-move + hard safety override + thermal-gated daily EMA), verified-only feedback logger, SQLite persistence, `/users/{id}`, `/users/{id}/reset`, `/calibrate`, `/feedback`, `/sos/decode`, 5-level sensor noise stress test, and isolated unlabeled `data/external/X-data1-1km.csv` running-data sanity audit.
+## System Architecture
+
+```mermaid
+flowchart LR
+  subgraph Wearable["ESP32-S3 Wearable (firmware/)"]
+    S["MAX30205 · SHT31-D · MAX30101 · GSR\n(+ IMU/GPS/LoRa stubs)"]
+    DSP["Core 1 DSP\nBandpass · NLMS · Beat Det · Fall Det"]
+    EDGE["Core 0 EdgeMLP INT8\n(model_data.h, 568 B)"]
+    PWR["PowerManager\n10 Hz / 100 Hz / Deep Sleep"]
+    BUF["OfflineRingBuffer\n(128 records, zero heap)"]
+    S --> DSP --> EDGE
+    DSP --> PWR
+  end
+
+  subgraph Alert["Single Alert Engine (ml/alert_engine.py & C++ port)"]
+    AE["Adaptive Fusion (alpha, EMA offset)\nCloud-Lost Failover\n6 s Confirm · 12 s Hysteresis\n15 s Dead-Man · 26-B CRC-16 SOS"]
+  end
+
+  subgraph Cloud["Cloud Backend (backend/)"]
+    API["FastAPI / Starlette API\n+ WS /ws/live/{id}\nAuth · Rate Limit · Logging"]
+    MQTT["MQTT Handler\n(heatguard/+/telemetry)"]
+    CAL["Calibration & Verified Feedback\n(+ Fixed Safety Floor Guard)"]
+    MOD["Canonical Cloud Model\nlogistic_regression.joblib"]
+    DB["SQLite Store\n(SQLAlchemy / sqlite3)"]
+    SMS["Mock SMS Sink\n(No Credentials)"]
+    MQTT --> API
+    API --> MOD
+    API --> CAL
+    API --> DB
+    API --> SMS
+  end
+
+  subgraph UI["React + TS Web Console (frontend/)"]
+    WEB["Live Monitor · History\nCalibration · Simulator · Model Info"]
+  end
+
+  EDGE --> AE
+  MOD --> AE
+  AE -->|"Offline"| BUF
+  AE -->|"SOS 26-B"| SMS
+  API <-->|"REST + WebSocket"| WEB
+```
 
 ## Repository Structure
 ```text
-ml/           # data.py, features.py, train.py, optimize.py, evaluation.py, export.py, edge_mlp.py, dsp.py, alert_engine.py, tests/
-backend/      # app.py (FastAPI w/ Starlette fallback), common.py, mqtt_handler.py, sms_mock.py, services/, database/, tests/
-frontend/     # React + TypeScript + Vite + Tailwind + Recharts web app (5 pages, dark/light, live WS)
-firmware/     # ESP32-S3 dual-core PlatformIO project + model_data.h + non-blocking confirmed HW drivers
-data/         # raw/ (synthetic xlsx), external/ (unlabeled X-data1-1km.csv), processed/ (user-disjoint splits.json)
-models/       # Active artifacts only: scalers.json, logistic_regression.joblib, edge_mlp.json
-configs/      # Single default.yaml config (features, splits, modeling, PROVISIONAL dsp & calibration)
-docs/         # MERGE_PLAN.md, traceability.md, validation_plan.md, hardware_bringup.md
-reports/      # data_audit.md, model_card.md, edge_export_report.md, optimization_report.md, robustness_and_running_audit.json, figures/
+ml/               # data.py, features.py, train.py, optimize.py, evaluation.py, export.py, edge_mlp.py, dsp.py, alert_engine.py, tests/
+backend/          # app.py (FastAPI + Starlette), common.py, mqtt_handler.py, sms_mock.py, services/, database/, tests/, Dockerfile
+frontend/         # React + TypeScript + Vite + Tailwind + Recharts web app (5 pages, dark/light, live WS), Dockerfile
+firmware/         # ESP32-S3 PlatformIO project (model_data.h, power_manager.h, offline_buffer.h, alert parity harness)
+data/             # raw/ (synthetic xlsx), external/ (unlabeled X-data1-1km.csv), processed/ (user-disjoint splits.json)
+models/           # Active artifacts only: scalers.json, logistic_regression.joblib, edge_mlp.json
+configs/          # Single default.yaml config (features, splits, modeling, PROVISIONAL dsp & calibration)
+docs/             # MERGE_PLAN.md, traceability.md, validation_plan.md, hardware_bringup.md, VIVA_AND_PATENT_REVIEW.md
+reports/          # data_audit.md, model_card.md, edge_export_report.md, optimization_report.md, robustness_and_running_audit.json, figures/
+.github/workflows/ci.yml  # Python lint/tests, C++ parity, React build, PlatformIO build
+docker-compose.yml        # Backend + Nginx-served Frontend
+demo.ps1 / demo.sh        # One-command local demo launchers
 ```
 
 ## Quick Start
 
-### Python Backend & Tests (Target: Python 3.11; verified on Python 3.13.5)
+### One-Command Local Demo
+```powershell
+# Windows PowerShell
+.\demo.ps1
+```
+```bash
+# Linux / macOS
+./demo.sh
+```
+
+### Docker Compose
+```bash
+cp .env.example .env
+docker compose up --build
+```
+*(Frontend on `http://localhost:8080`, backend API on `http://localhost:8000`. Note: Docker is not installed in this sandbox, so `docker compose up` was not run here.)*
+
+### Manual Commands (Target: Python 3.11; verified on Python 3.13.5)
 ```bash
 pip install -r requirements.txt
-python -m ml.train
-python -m backend.tests.run_all
-python -m ml.evaluation
+python -m ml.train                 # Reproducible training, selection, skin-temp audit, INT8 export, model card
+python -m backend.tests.run_all    # Full ML + backend + security + parity test suite
 uvicorn backend.app:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-### API Endpoints (Every HTTP & WS message includes `disclaimer`)
+### API Endpoints (Every HTTP & WS payload includes `disclaimer`)
 - `GET /health` — public liveness, active models, `storage_backend`, `auth_enabled`, `safety_floors`, `PROVISIONAL` patent status
-- `GET /users/{user_id}` / `GET /users/{user_id}/history` / `POST /users/{user_id}/reset` — SQLite-persisted profile, history, alert state, feedback counts
-- `POST /calibrate` — resting baseline calibration (settle skip, pause-on-move, safety override, lock)
-- `POST /predict` — single `AlertEngine` fusion, edge fallback on cloud/network failure, train-median imputation for missing non-core sensors (`skin_temp` rejected 422), mock SMS
+- `GET /model/info` — parsed real training/evaluation/INT8/noise/skin-temp reports
+- `GET /simulator/users` & `GET /simulator/users/{id}/rows` — **only** the 5 held-out test users
+- `GET /users/{id}`, `GET /users/{id}/history`, `POST /users/{id}/reset` — SQLite-persisted profile, history, alert state, feedback counts
+- `POST /calibrate` — resting baseline calibration (settle skip, pause-on-move, hard safety override, lock)
+- `POST /predict` — single `AlertEngine` fusion, edge fallback on cloud/network failure, train-median imputation for missing non-core sensors (`skin_temp` rejected `422`), mock SMS
 - `POST /feedback` — human-verified-only logging (never weakens thresholds below fixed safety floor)
 - `POST /sos/decode` — CRC-16 validation & decoding of 26-byte SOS packet hex
-- `WS /ws/live/{user_id}` — live telemetry & alert broadcast (optional `?api_key=` / `X-API-Key` auth)
+- `WS /ws/live/{id}` — live telemetry & alert broadcast (optional `?api_key=` / `X-API-Key` auth)
 
 *(Security: set `HEATGUARD_API_KEYS` or `HEATGUARD_API_KEY` and `HEATGUARD_REQUIRE_AUTH=true` in environment — zero secrets in code. Rate limit configurable via `HEATGUARD_RATE_LIMIT_PER_MIN`, default `120`/min.)*
-
-### React Frontend
-```bash
-cd frontend
-npm install
-npm run dev
-```
-*(Set `VITE_API_URL` if backend runs on a non-default URL; default is `http://127.0.0.1:8000`.)*
-
-### ESP32-S3 Firmware (PlatformIO)
-```bash
-cd firmware
-pio run -e esp32s3_mock
-pio run -e esp32s3_hardware
-```
-*(Not compiled or hardware-tested inside this sandbox.)*
 
 ## Key Documentation
 - [docs/MERGE_PLAN.md](docs/MERGE_PLAN.md)
 - [docs/traceability.md](docs/traceability.md)
 - [docs/validation_plan.md](docs/validation_plan.md)
 - [docs/hardware_bringup.md](docs/hardware_bringup.md)
+- [docs/VIVA_AND_PATENT_REVIEW.md](docs/VIVA_AND_PATENT_REVIEW.md)
 - [reports/data_audit.md](reports/data_audit.md)
 - [reports/model_card.md](reports/model_card.md)
 - [reports/edge_export_report.md](reports/edge_export_report.md)

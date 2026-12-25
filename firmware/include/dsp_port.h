@@ -8,11 +8,11 @@
 #include "config.h"
 
 // ============================================================================
-// Header-only C++17 port of src/heatguard/dsp.py — zero heap allocation.
+// Header-only C++17 port of ml/dsp.py — zero heap allocation.
 // Runs inside ESP32-S3 Core 1 at 100 Hz with no blocking delays.
 //
 // PROVISIONAL NOTE (Rule 1 & Rule 2):
-//   Exact §5.3 & §5.7 parameters are pending `docs/patient_application_base_.pdf`.
+//   Exact §5.3 & §5.7 parameters are pending `docs/patent_application.pdf`.
 //   Butterworth SOS coefficients below were computed via scipy.signal.butter(
 //   4, [0.5/50.0, 4.0/50.0], btype="bandpass", output="sos") at fs = 100 Hz.
 // ============================================================================
@@ -269,7 +269,7 @@ private:
     uint32_t count_ = 0U;
 };
 
-// Zero-heap adaptive-threshold PPG beat detector (mirrors src/heatguard/dsp.py).
+// Zero-heap adaptive-threshold PPG beat detector (mirrors ml/dsp.py).
 // Turns band-passed/NLMS-cleaned MAX30101 IR samples into live heart_rate_bpm on Core 1.
 class PpgHeartRateEstimatorPort {
 public:

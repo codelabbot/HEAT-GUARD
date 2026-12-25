@@ -2,7 +2,7 @@
 
 > **IMPORTANT DISCLAIMER (Rule 3):** This dataset shows strong evidence of being **synthetically generated, not clinically measured**. All metrics, correlations, single-feature scores, and rule diagnostics in this report **do not demonstrate real-world or medical performance**.
 >
-> **Patent Alignment Note:** `docs/patient_application_base_.pdf` was not yet provided in the project workspace during this audit. Patent-to-dataset traceability will be recorded in `docs/traceability.md` once the patent specification PDF is supplied.
+> **Patent Alignment Note:** `docs/patent_application.pdf` was not yet provided in the project workspace during this audit. Patent-to-dataset traceability will be recorded in `docs/traceability.md` once the patent specification PDF is supplied.
 
 - **Source file:** `data/raw/heat_stroke_band__GOOD_dataset.xlsx`
 - **Rows / Columns:** `5000` rows × `22` columns

@@ -1,8 +1,8 @@
 # HeatGuard AI — Limitations & Real-Data Validation Plan (Patent §5.13)
 
-> **CRITICAL DISCLAIMER (Rule 3):** Every ML and quantization score in this repository comes from a **synthetically generated dataset** (`data/raw/heat_stroke_band__GOOD_dataset.xlsx`). **None** of the current results prove clinical safety, diagnostic accuracy, or real-world performance.
+> **CRITICAL DISCLAIMER (Rule 1 — SYNTHETIC DATA):** Every ML and quantization score in this repository comes from a **synthetically generated dataset** (`data/raw/heat_stroke_band__GOOD_dataset.xlsx`). **None** of the current results prove clinical safety, diagnostic accuracy, or real-world performance.
 >
-> **Patent PDF Note (Rule 1 & Rule 2):** `docs/patient_application_base_.pdf` (§5.13) is **not present** in this workspace. The validation protocol below is a concrete engineering and human-subjects validation blueprint aligned to HeatGuard AI's wearable design target; exact §5.13 acceptance criteria must be cross-checked once the patent PDF is supplied.
+> **Patent PDF Note (Rule 2):** `docs/patent_application.pdf` (§5.13) is **not present** in this workspace. The validation protocol below is a concrete engineering and ethics/IRB-approved human-subjects validation blueprint; exact §5.13 acceptance criteria must be cross-checked once the patent PDF is supplied.
 
 ## 1. Key Limitations of the Current Prototype
 
@@ -16,7 +16,10 @@
 | **Edge / TFLM unverified** | No TensorFlow / ESP32 in sandbox. | `.tflite` flatbuffer and `interpreter->arena_used_bytes() < 20 kB` remain **`UNVERIFIED`**. |
 | **Skin-to-core modeling** | `body_temp_c` is already an estimated core temp. | Skin-to-core transfer equation for `MAX30205` cannot be calibrated from this dataset. |
 | **Simulated cloud / SMS** | Local Starlette fallback, decoupled MQTT handler, credential-free SMS mock. | Real TLS auth, cellular/LoRa link loss, and SMS carrier latency are untested. |
-| **Missing patent PDF** | `docs/patient_application_base_.pdf` absent. | Exact patent claim list and §5.3 / §5.6–§5.8 / §5.13 specifications are marked `PROVISIONAL`. |
+| **Missing patent PDF** | `docs/patent_application.pdf` absent. | Exact patent claim list and §5.3 / §5.6–§5.8 / §5.13 specifications are marked `PROVISIONAL`. |
+| **Skin-temp failure** | Passing peripheral `skin_temp` as `body_temp_c` drops Recall `0.9905 → 0.3778` (`-3.0 °C` offset) and flags only `0.1%` of hot 10 km runner rows (`X-data1-1km.csv`). | Cannot use `MAX30205` skin contact readings directly without a validated skin-to-core estimator. |
+| **Calibration duration mismatch** | Cloud `backend/services/calibration.py` uses `20 min + 3 min` settle while firmware/DSP uses `60 s`. | Must reconcile against `docs/patent_application.pdf` and real resting-HR stabilization data. |
+| **Firmware uncompiled / unmeasured** | `pio` and `g++` unavailable in this workspace; battery life numbers are rough `ESTIMATE`s only. | Must build locally, measure Flash/RAM, run C++ parity binary, and log PPK2 current draw. |
 
 ## 2. Real-Data Validation Plan (PROVISIONAL §5.13 Blueprint)
 
@@ -47,4 +50,9 @@
    - Calibration (`Brier`, `ECE`) and skin-tone / age / sex subgroup parity.
    - End-to-end alert latency (cloud online vs. offline `10 s` fallback), cancel usability, and battery life (`≥ 1 shift`).
 3. **Silent shadow pilot:** Deploy on outdoor workers / athletes in **logging-only (non-alerting)** mode to quantify real-world missingness, motion corruption, Wi-Fi/cloud dropouts, GPS TTFF, and false-alarm burden before any live alerting study.
-4. **Regulatory path:** Treat HeatGuard AI as wellness/safety monitoring vs. medical device depending on intended claims; consult applicable regulatory guidance (e.g., FDA SaMD / CDS / IEC 60601 / ISO 14971 risk management) before any clinical deployment.
+### Phase D — Ethics, Data Governance & Privacy Controls (Mandatory Before Human Collection)
+1. **Informed consent & right to withdraw:** Clear plain-language consent detailing sensor capture, storage duration, de-identification, and instant withdrawal/deletion (`POST /users/{id}/reset` + full DB purge).
+2. **De-identification:** Store study data keyed only by pseudonymous `subject_id` (no names, phone numbers, raw home GPS).
+3. **Medical safety stops:** On-site trained clinician, continuous reference core temperature, mandatory termination at predefined hyperthermia/symptom stop thresholds.
+4. **Data integrity & zero leakage:** Lock train/val/test `subject_id` splits **before** fitting any scaler, threshold, or model; preserve raw 100 Hz logs with SHA-256 manifests.
+5. **Subgroup fairness audit:** Report sensitivity, false alarms/hour, Brier, ECE, and PPG SNR stratified by age, sex, BMI, and Fitzpatrick skin tone (critical for optical `MAX30101`).

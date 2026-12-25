@@ -1001,7 +1001,7 @@ def write_audit_report(
     )
     lines.append(">")
     lines.append(
-        "> **Patent Alignment Note:** `docs/patient_application_base_.pdf` was not yet provided "
+        "> **Patent Alignment Note:** `docs/patent_application.pdf` was not yet provided "
         "in the project workspace during this audit. Patent-to-dataset traceability will be "
         "recorded in `docs/traceability.md` once the patent specification PDF is supplied."
     )

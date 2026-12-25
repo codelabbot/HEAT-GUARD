@@ -7,7 +7,7 @@
 // HeatGuard AI — ESP32-S3 Firmware Configuration
 // PROVISIONAL NOTE (Rule 1 & Rule 2):
 //   Pin assignments, I2C addresses, DSP parameters, and patent §5.3/§5.6-§5.8
-//   constants not yet verified against `docs/patient_application_base_.pdf`
+//   constants not yet verified against `docs/patent_application.pdf`
 //   must be checked against your exact PCB wiring and the patent PDF.
 // ============================================================================
 
@@ -84,7 +84,7 @@ static constexpr float HG_PPG_TIMEOUT_SEC = 3.0f;
 // 60 s window sampled at 1 Hz (downsampled from 100 Hz sensing loop)
 static constexpr uint32_t HG_TEMP_RATE_WINDOW_SEC = 60U;
 
-// Alert Engine constants (mirrors src/heatguard/alert_engine.py)
+// Alert Engine constants (mirrors ml/alert_engine.py)
 static constexpr float HG_ALPHA_BASE = 0.4f;
 static constexpr float HG_ALPHA_LATENCY_WEIGHT = 0.6f;
 static constexpr float HG_LATENCY_SCALE_SEC = 3.0f;

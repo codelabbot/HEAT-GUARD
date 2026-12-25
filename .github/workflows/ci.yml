@@ -1,0 +1,63 @@
+name: HeatGuard AI CI
+
+on:
+  push:
+    branches: [main, master]
+  pull_request:
+
+jobs:
+  python-and-cpp-parity:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install Python dependencies
+        run: |
+          python -m pip install --upgrade pip
+          pip install -r requirements.txt ruff
+
+      - name: Lint Python (ruff critical checks)
+        run: ruff check ml backend --select E9,F63,F7,F82
+
+      - name: Run Python test suite & C++17 AlertEngine parity check
+        env:
+          OMP_NUM_THREADS: "1"
+          OPENBLAS_NUM_THREADS: "1"
+        run: python -m backend.tests.run_all
+
+  frontend-build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+          cache: "npm"
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install & build React TypeScript frontend
+        working-directory: frontend
+        run: |
+          npm ci
+          npm run build
+
+  firmware-platformio:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install PlatformIO & build both ESP32-S3 environments
+        run: |
+          pip install platformio
+          cd firmware
+          pio run -e esp32s3_mock
+          pio run -e esp32s3_hardware
