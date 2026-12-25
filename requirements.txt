@@ -1,0 +1,31 @@
+# HeatGuard AI — Single Pinned Requirements (Target: Python 3.11)
+#
+# Verified runtime in this workspace: Python 3.13.5 (with core packages below).
+# Target deployment runtime: Python 3.11.
+# Optional packages below are commented out where absent from the offline sandbox;
+# uncomment them locally to enable native FastAPI/Pydantic, pytest, MQTT, or TFLite export.
+
+# Core ML, data, config, DSP & plotting
+joblib==1.6.0
+matplotlib==3.11.2
+numpy==2.5.4
+openpyxl==3.1.5
+pandas==3.1.1
+PyYAML==6.0.3
+scikit-learn==1.9.1
+scipy==1.18.1
+seaborn==0.13.2
+
+# Backend ASGI runtime (Starlette fallback active without FastAPI/Pydantic)
+httpx==0.28.1
+starlette==1.10.0
+uvicorn==0.54.0
+
+# Optional / recommended for local Python 3.11 deployment
+# fastapi==0.115.12
+# pydantic==2.11.3
+# pytest==8.3.5
+# paho-mqtt==2.1.0
+# lightgbm==4.6.0
+# shap==0.47.2
+# tensorflow==2.18.0

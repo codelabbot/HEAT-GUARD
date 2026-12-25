@@ -1,0 +1,149 @@
+{
+  "disclaimer": "SYNTHETIC DATASET DISCLAIMER: All ML scores reflect synthetically generated data and do NOT represent clinical or real-world accuracy.",
+  "evaluation_split": "5 held-out test users only (data/processed/splits.json)",
+  "test_users": [
+    "USER_10",
+    "USER_16",
+    "USER_17",
+    "USER_20",
+    "USER_21"
+  ],
+  "cloud_model": "models/logistic_regression.joblib",
+  "edge_model": "models/edge_mlp.json",
+  "noise_stress_test": [
+    {
+      "noise_level": "Clean (0x)",
+      "sigmas": {},
+      "cloud_accuracy": 0.9962,
+      "cloud_f1": 0.9936,
+      "cloud_recall": 0.9905,
+      "cloud_brier": 0.0035,
+      "cloud_log_loss": 0.0157,
+      "edge_recall": 0.9937,
+      "edge_f1": 0.9952,
+      "edge_brier": 0.003
+    },
+    {
+      "noise_level": "Light",
+      "sigmas": {
+        "body_temp_c": 0.15,
+        "ambient_temp_c": 0.5,
+        "temp_rise_rate_c_per_min": 0.01,
+        "heart_rate_bpm": 2.0
+      },
+      "cloud_accuracy": 0.9896,
+      "cloud_f1": 0.9825,
+      "cloud_recall": 0.981,
+      "cloud_brier": 0.0062,
+      "cloud_log_loss": 0.0228,
+      "edge_recall": 0.9873,
+      "edge_f1": 0.9857,
+      "edge_brier": 0.0059
+    },
+    {
+      "noise_level": "Moderate",
+      "sigmas": {
+        "body_temp_c": 0.3,
+        "ambient_temp_c": 1.0,
+        "temp_rise_rate_c_per_min": 0.02,
+        "heart_rate_bpm": 5.0
+      },
+      "cloud_accuracy": 0.9934,
+      "cloud_f1": 0.9889,
+      "cloud_recall": 0.9905,
+      "cloud_brier": 0.0055,
+      "cloud_log_loss": 0.0228,
+      "edge_recall": 0.9905,
+      "edge_f1": 0.9842,
+      "edge_brier": 0.0055
+    },
+    {
+      "noise_level": "Heavy",
+      "sigmas": {
+        "body_temp_c": 0.5,
+        "ambient_temp_c": 2.0,
+        "temp_rise_rate_c_per_min": 0.04,
+        "heart_rate_bpm": 10.0
+      },
+      "cloud_accuracy": 0.9652,
+      "cloud_f1": 0.9414,
+      "cloud_recall": 0.9429,
+      "cloud_brier": 0.0283,
+      "cloud_log_loss": 0.0934,
+      "edge_recall": 0.9492,
+      "edge_f1": 0.9417,
+      "edge_brier": 0.0292
+    },
+    {
+      "noise_level": "Extreme",
+      "sigmas": {
+        "body_temp_c": 0.8,
+        "ambient_temp_c": 3.0,
+        "temp_rise_rate_c_per_min": 0.06,
+        "heart_rate_bpm": 15.0
+      },
+      "cloud_accuracy": 0.9379,
+      "cloud_f1": 0.8975,
+      "cloud_recall": 0.9175,
+      "cloud_brier": 0.0478,
+      "cloud_log_loss": 0.193,
+      "edge_recall": 0.9429,
+      "edge_f1": 0.9083,
+      "edge_brier": 0.0477
+    }
+  ],
+  "external_running_dataset": {
+    "source_file": "X-data1-1km.csv",
+    "rows": 700,
+    "columns": 13,
+    "null_count": 0,
+    "n_trials": 70,
+    "has_target_label": false,
+    "has_core_temp": false,
+    "warning": "skin_temp is peripheral skin temperature, NOT core body_temp_c."
+  },
+  "running_sanity_probe": {
+    "caveat": "External running dataset has NO clinical labels and only peripheral skin_temp. Counterfactual probes hold body_temp_c constant solely to inspect directional response to rising real running HR and ambient temperature.",
+    "hr_baseline_assumed_bpm": 67.0,
+    "correlations_with_heart_rate": {
+      "kilometer": 0.617,
+      "speed": 0.12,
+      "wbgt": 0.135,
+      "dry_temp": -0.018,
+      "relative_humidity": 0.129,
+      "heart_rate": 1.0,
+      "skin_temp": 0.244
+    },
+    "correlations_with_skin_temp": {
+      "kilometer": 0.303,
+      "speed": -0.118,
+      "wbgt": 0.362,
+      "dry_temp": -0.105,
+      "relative_humidity": 0.383,
+      "heart_rate": 0.244,
+      "skin_temp": 1.0
+    },
+    "km1_vs_km10_mean_physiology": {
+      "km1": {
+        "heart_rate": 145.06,
+        "skin_temp": 34.02,
+        "speed": 10.79,
+        "wbgt": 28.37
+      },
+      "km10": {
+        "heart_rate": 180.39,
+        "skin_temp": 35.16,
+        "speed": 11.81,
+        "wbgt": 28.76
+      }
+    },
+    "mean_p_elevated_km1_to_km10": {
+      "held_37_5c_km1": 0.026,
+      "held_37_5c_km10": 0.4266,
+      "held_38_5c_km1": 0.7424,
+      "held_38_5c_km10": 0.99,
+      "invalid_skin_temp_proxy_km1": 0.0,
+      "invalid_skin_temp_proxy_km10": 0.0181
+    }
+  }
+}

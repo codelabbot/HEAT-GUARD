@@ -1,0 +1,265 @@
+project:
+  name: "HeatGuard AI"
+  random_seed: 42
+  python_target: "3.11"
+  private_local_only: true
+  sequence_modeling_allowed: false
+
+paths:
+  raw_excel: "data/raw/heat_stroke_band__GOOD_dataset.xlsx"
+  external_running_csv: "data/external/X-data1-1km.csv"
+  sensor_sheet: "Sensor_Dataset"
+  dictionary_sheet: "Data_Dictionary"
+  summary_sheet: "Class_Summary"
+  splits_json: "data/processed/splits.json"
+  scalers_json: "models/scalers.json"
+  default_cloud_model: "models/logistic_regression.joblib"
+  edge_mlp_json: "models/edge_mlp.json"
+  models_dir: "models"
+  figures_dir: "reports/figures"
+  audit_report: "reports/data_audit.md"
+  metrics_json: "reports/metrics_summary.json"
+  model_card: "reports/model_card.md"
+  robustness_audit_json: "reports/robustness_and_running_audit.json"
+
+data_validation:
+  expected_rows: 5000
+  expected_users: 25
+  hr_delta_tolerance: 1.0e-6
+  timestamp_format: "%Y-%m-%d %H:%M:%S"
+  expected_columns:
+    - record_id
+    - timestamp
+    - user_id
+    - activity_state
+    - body_temp_c
+    - ambient_temp_c
+    - temp_rise_rate_c_per_min
+    - heart_rate_bpm
+    - hr_baseline_bpm
+    - hr_delta_bpm
+    - gps_latitude
+    - gps_longitude
+    - gps_speed_kmh
+    - gps_satellites
+    - battery_voltage_v
+    - battery_percent
+    - is_charging
+    - heat_stroke_risk_label
+    - risk_category
+    - vibration_motor_mode
+    - display_message
+    - gps_sos_triggered
+  metadata_columns:
+    - record_id
+    - timestamp
+    - user_id
+  ml_numeric_features:
+    - body_temp_c
+    - ambient_temp_c
+    - temp_rise_rate_c_per_min
+    - heart_rate_bpm
+    - hr_baseline_bpm
+    - hr_delta_bpm
+    - gps_speed_kmh
+  ml_categorical_features:
+    - activity_state
+  telemetry_columns:
+    - gps_latitude
+    - gps_longitude
+    - gps_satellites
+    - battery_voltage_v
+    - battery_percent
+    - is_charging
+  target_column: "heat_stroke_risk_label"
+  target_text_column: "risk_category"
+  actuator_columns:
+    - vibration_motor_mode
+    - display_message
+    - gps_sos_triggered
+  allowed_categories:
+    activity_state:
+      - Resting
+      - Walking
+      - Outdoor_Work
+      - Running
+    risk_category:
+      - Normal
+      - Caution
+      - Heat_Exhaustion
+      - Heat_Stroke
+    vibration_motor_mode:
+      - "OFF"
+      - PULSE_LOW
+      - PULSE_HIGH
+      - CONTINUOUS_SOS
+    display_message:
+      - SAFE
+      - HYDRATE
+      - REST_SHADE
+      - SOS_HEAT_STROKE
+  ranges:
+    body_temp_c: [35.0, 43.0]
+    ambient_temp_c: [15.0, 55.0]
+    temp_rise_rate_c_per_min: [-0.2, 0.5]
+    heart_rate_bpm: [40.0, 220.0]
+    hr_baseline_bpm: [45, 100]
+    hr_delta_bpm: [-30.0, 160.0]
+    gps_latitude: [-90.0, 90.0]
+    gps_longitude: [-180.0, 180.0]
+    gps_speed_kmh: [0.0, 30.0]
+    gps_satellites: [4, 11]
+    battery_voltage_v: [3.25, 4.20]
+    battery_percent: [0, 100]
+    is_charging: [0, 1]
+    heat_stroke_risk_label: [0, 3]
+    gps_sos_triggered: [0, 1]
+  label_names:
+    0: Normal
+    1: Caution
+    2: Heat_Exhaustion
+    3: Heat_Stroke
+  expected_label_actuator_map:
+    - [0, Normal, "OFF", SAFE, 0]
+    - [1, Caution, PULSE_LOW, HYDRATE, 0]
+    - [2, Heat_Exhaustion, PULSE_HIGH, REST_SHADE, 0]
+    - [3, Heat_Stroke, CONTINUOUS_SOS, SOS_HEAT_STROKE, 1]
+
+features:
+  # Exact 5 model inputs allowed by project specification.
+  # body_temp_c is already an estimated core temperature; do NOT apply skin-to-core formula again.
+  model_inputs:
+    - body_temp_c
+    - ambient_temp_c
+    - temp_rise_rate_c_per_min
+    - heart_rate_bpm
+    - hr_delta_bpm
+  excluded_columns:
+    - record_id
+    - timestamp
+    - user_id
+    - risk_category
+    - vibration_motor_mode
+    - display_message
+    - gps_sos_triggered
+    - gps_latitude
+    - gps_longitude
+    - gps_satellites
+    - battery_voltage_v
+    - battery_percent
+    - is_charging
+    - gps_speed_kmh
+    - activity_state
+    - hr_baseline_bpm
+  primary_target: "elevated_risk"
+  primary_target_rule: "1 if heat_stroke_risk_label >= 2 else 0"
+  secondary_target: "heat_stroke_risk_label"
+  alert_bands: [0.40, 0.65, 0.85]
+  rule_baseline_temp_threshold_c: 38.5
+  apply_skin_to_core_formula: false
+
+splits:
+  group_column: "user_id"
+  holdout_test_users_count: 5
+  dev_cv_folds: 5
+  edge_mlp_final_val_users_count: 4
+  random_seed: 42
+
+modeling:
+  random_seed: 42
+  tuning_trials:
+    logistic_regression: 12
+    random_forest: 12
+    hist_gradient_boosting: 12
+    edge_mlp: 10
+  edge_mlp:
+    hidden_layers: [24, 12]
+    max_epochs: 200
+    patience: 20
+    batch_size: 64
+  decision_threshold: 0.50
+  rf_patent_reference:
+    n_estimators: 200
+    max_depth: 12
+  robustness:
+    temp_noise_std_c: 0.3
+    hr_noise_stds_bpm: [5.0, 10.0]
+    permutation_repeats: 10
+    shap_background_samples: 100
+    shap_eval_samples: 250
+
+audit:
+  cv_folds: 5
+  single_feature_max_depth: 3
+  min_rule_purity: 0.90
+  correlation_features:
+    - body_temp_c
+    - ambient_temp_c
+    - temp_rise_rate_c_per_min
+    - heart_rate_bpm
+    - hr_baseline_bpm
+    - hr_delta_bpm
+    - gps_speed_kmh
+    - gps_satellites
+    - battery_voltage_v
+    - battery_percent
+    - is_charging
+    - heat_stroke_risk_label
+  distribution_features:
+    - body_temp_c
+    - ambient_temp_c
+    - temp_rise_rate_c_per_min
+    - heart_rate_bpm
+    - hr_delta_bpm
+    - gps_speed_kmh
+
+# PROVISIONAL DSP, IMU & personal calibration parameters (Rule 1 & Rule 2):
+# docs/patent_application.pdf is not present in this workspace.
+# Values below are engineering defaults parameterized here until verified against the PDF.
+calibration:
+  # Cloud personalization engine (ported from Repo A; separate from 60 s on-device boot baseline).
+  settle_sec: 180.0
+  target_valid_rest_sec: 1200.0
+  sample_interval_sec: 10.0
+  max_imu_std_g: 0.08
+  max_ambient_temp_c: 30.0
+  max_temp_rise_rate: 0.01
+  min_hr_bpm: 40.0
+  max_hr_bpm: 110.0
+  min_body_temp_c: 35.5
+  max_body_temp_c: 37.9
+  fallback_sos_body_temp_c: 39.8
+  fallback_sos_hr_resting_bpm: 175.0
+  ema_alpha: 0.05
+  ema_max_body_temp_c: 37.5
+  ema_min_cool_rest_samples: 60
+  ema_alert_cooldown_sec: 1800.0
+
+dsp:
+  sample_rate_hz: 50.0
+  bandpass:
+    low_cut_hz: 0.5
+    high_cut_hz: 4.0
+    order: 4
+  nlms:
+    num_taps: 16
+    step_size: 0.1
+    eps: 1.0e-6
+    weight_clip: 10.0
+  baseline:
+    duration_sec: 60.0
+    min_valid_samples: 20
+    max_motion_g: 0.25
+    hr_valid_range_bpm: [35.0, 220.0]
+    trim_fraction: 0.10
+  fall_detector:
+    free_fall_g: 0.6
+    free_fall_min_samples: 2
+    impact_g: 2.5
+    impact_window_sec: 1.0
+    impact_settle_sec: 0.5
+    immobility_sec: 2.0
+    immobility_dev_g: 0.25
+    min_tilt_change_deg: 45.0
+    require_tilt_change: false
+

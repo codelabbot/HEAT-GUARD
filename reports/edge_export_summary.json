@@ -1,0 +1,57 @@
+{
+  "tensorflow_available": false,
+  "tflite_flatbuffer_generated": false,
+  "tflm_tensor_arena_status": "UNVERIFIED \u2014 TensorFlow Lite Micro & physical ESP32 not present in sandbox",
+  "representative_dataset_source": "edge_mlp_final_train_users (16 dev users only; 0 test users)",
+  "representative_samples": 400,
+  "n_parameters": 457,
+  "raw_quantized_bytes": 568,
+  "raw_quantized_kb": 0.5546875,
+  "under_10kb_weights": true,
+  "c_header_source_bytes": 6544,
+  "float_test_metrics": {
+    "recall": 0.9936507936507937,
+    "precision": 0.9968152866242038,
+    "f1": 0.9952305246422893,
+    "pr_auc": 0.9999003545087999,
+    "roc_auc": 0.9999575019655341,
+    "brier": 0.00298980446407607
+  },
+  "int8_test_metrics": {
+    "recall": 0.9904761904761905,
+    "precision": 0.9968051118210862,
+    "f1": 0.9936305732484076,
+    "pr_auc": 0.9998801659972052,
+    "roc_auc": 0.9999532521620874,
+    "brier": 0.0030016799443058316
+  },
+  "max_abs_prob_diff": 0.03462056644952316,
+  "mean_abs_prob_diff": 0.00043295465568765694,
+  "prediction_agreement_pct": 99.90583804143127,
+  "header_path": "firmware/model_data.h",
+  "calibration_users": [
+    "USER_01",
+    "USER_02",
+    "USER_03",
+    "USER_04",
+    "USER_05",
+    "USER_06",
+    "USER_07",
+    "USER_12",
+    "USER_13",
+    "USER_14",
+    "USER_15",
+    "USER_18",
+    "USER_19",
+    "USER_22",
+    "USER_23",
+    "USER_25"
+  ],
+  "test_users": [
+    "USER_10",
+    "USER_16",
+    "USER_17",
+    "USER_20",
+    "USER_21"
+  ]
+}
