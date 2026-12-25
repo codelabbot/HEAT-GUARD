@@ -19,9 +19,9 @@
       "cloud_recall": 0.9905,
       "cloud_brier": 0.0035,
       "cloud_log_loss": 0.0157,
-      "edge_recall": 0.9937,
-      "edge_f1": 0.9952,
-      "edge_brier": 0.003
+      "edge_recall": 0.9968,
+      "edge_f1": 0.9874,
+      "edge_brier": 0.0056
     },
     {
       "noise_level": "Light",
@@ -36,9 +36,9 @@
       "cloud_recall": 0.981,
       "cloud_brier": 0.0062,
       "cloud_log_loss": 0.0228,
-      "edge_recall": 0.9873,
-      "edge_f1": 0.9857,
-      "edge_brier": 0.0059
+      "edge_recall": 0.9937,
+      "edge_f1": 0.9751,
+      "edge_brier": 0.0105
     },
     {
       "noise_level": "Moderate",
@@ -53,9 +53,9 @@
       "cloud_recall": 0.9905,
       "cloud_brier": 0.0055,
       "cloud_log_loss": 0.0228,
-      "edge_recall": 0.9905,
-      "edge_f1": 0.9842,
-      "edge_brier": 0.0055
+      "edge_recall": 0.9968,
+      "edge_f1": 0.9797,
+      "edge_brier": 0.0087
     },
     {
       "noise_level": "Heavy",
@@ -70,9 +70,9 @@
       "cloud_recall": 0.9429,
       "cloud_brier": 0.0283,
       "cloud_log_loss": 0.0934,
-      "edge_recall": 0.9492,
-      "edge_f1": 0.9417,
-      "edge_brier": 0.0292
+      "edge_recall": 0.9556,
+      "edge_f1": 0.9333,
+      "edge_brier": 0.0346
     },
     {
       "noise_level": "Extreme",
@@ -87,9 +87,9 @@
       "cloud_recall": 0.9175,
       "cloud_brier": 0.0478,
       "cloud_log_loss": 0.193,
-      "edge_recall": 0.9429,
-      "edge_f1": 0.9083,
-      "edge_brier": 0.0477
+      "edge_recall": 0.9365,
+      "edge_f1": 0.9021,
+      "edge_brier": 0.0509
     }
   ],
   "external_running_dataset": {

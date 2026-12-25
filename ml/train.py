@@ -20,6 +20,8 @@ import json
 import math
 import os
 import sys
+import tempfile
+import time
 from pathlib import Path
 from typing import Any
 
@@ -49,8 +51,17 @@ from sklearn.metrics import (
 )
 from sklearn.preprocessing import StandardScaler
 
-from ml.data import DEFAULT_CONFIG_PATH, PROJECT_ROOT, load_config, load_workbook_sheets, resolve_path
+from ml.data import (
+    DEFAULT_CONFIG_PATH,
+    PROJECT_ROOT,
+    analyze_user_time_gaps,
+    load_config,
+    load_workbook_sheets,
+    resolve_path,
+)
 from ml.edge_mlp import EdgeMLP
+from ml.evaluation import load_external_running_dataset
+from ml.export import export_edge_package
 from ml.features import (
     MODEL_INPUT_COLUMNS,
     DatasetSplits,
@@ -117,6 +128,171 @@ def _aggregate_fold_metrics(fold_metrics: list[dict[str, Any]]) -> dict[str, Any
 def _selection_score(agg: dict[str, Any]) -> float:
     """Recall-prioritized CV selection metric penalizing false alarms slightly."""
     return float(agg["f2_mean"] - 0.05 * agg["fpr_mean"])
+
+
+COMPLEXITY_RANK: dict[str, int] = {
+    "logistic_regression": 1,
+    "edge_mlp": 2,
+    "hist_gradient_boosting": 3,
+    "random_forest": 4,
+}
+
+
+def _fold_selection_scores(fold_metrics: list[dict[str, Any]]) -> list[float]:
+    return [float(m["f2"] - 0.05 * m["fpr"]) for m in fold_metrics]
+
+
+def _check_lightgbm_available() -> bool:
+    try:
+        import lightgbm  # type: ignore  # noqa: F401
+
+        return True
+    except ImportError:
+        return False
+
+
+def _measure_size_and_latency(
+    model_key: str,
+    model: Any,
+    scaler: StandardScaler | None,
+    X_sample: np.ndarray,
+    feature_names: list[str],
+    rule_thr: float,
+) -> tuple[int, float]:
+    """Measure serialized artifact size (bytes) and inference latency (ms/sample)."""
+    if model_key == "rule_baseline":
+        size_bytes = 0
+    else:
+        with tempfile.TemporaryDirectory() as td:
+            if model_key == "edge_mlp":
+                p = Path(td) / "edge_mlp.json"
+                model.save_json(p)
+            else:
+                p = Path(td) / f"{model_key}.joblib"
+                joblib.dump({"model": model, "scaler": scaler, "features": feature_names}, p)
+            size_bytes = int(p.stat().st_size)
+
+    # Warm-up + batch latency timing across held-out rows
+    _ = _predict_pos_prob(model_key, model, scaler, X_sample[:10], feature_names, rule_thr)
+    n_runs = 5
+    t0 = time.perf_counter()
+    for _ in range(n_runs):
+        _ = _predict_pos_prob(model_key, model, scaler, X_sample, feature_names, rule_thr)
+    elapsed_ms = (time.perf_counter() - t0) * 1000.0
+    latency_ms_per_sample = elapsed_ms / max(n_runs * len(X_sample), 1)
+    return size_bytes, float(latency_ms_per_sample)
+
+
+def _select_best_model(
+    learned_keys: list[str],
+    cv_results: dict[str, Any],
+    size_latency: dict[str, dict[str, float]],
+) -> tuple[str, dict[str, Any]]:
+    """Select by F2 - 0.05*FPR, preferring simplest model within 1 fold-to-fold std, then Brier, size, speed."""
+    scores: dict[str, float] = {}
+    stds: dict[str, float] = {}
+    for k in learned_keys:
+        fs = _fold_selection_scores(cv_results[k]["fold_metrics"])
+        scores[k] = float(np.mean(fs))
+        stds[k] = float(np.std(fs, ddof=1)) if len(fs) > 1 else 0.0
+
+    top_key = max(learned_keys, key=lambda k: scores[k])
+    top_score = scores[top_key]
+    tol = stds[top_key]
+
+    within_var = [k for k in learned_keys if (top_score - scores[k]) <= tol]
+    selected = min(
+        within_var,
+        key=lambda k: (
+            COMPLEXITY_RANK.get(k, 99),
+            float(cv_results[k]["agg"]["brier_mean"]),
+            int(size_latency[k]["model_bytes"]),
+            float(size_latency[k]["latency_ms_per_sample"]),
+        ),
+    )
+    info = {
+        "criterion": "max(F2 - 0.05*FPR); within 1 fold-to-fold std of top score prefer simplest model, then lowest Brier, smallest size, fastest latency",
+        "top_raw_score_model": top_key,
+        "top_raw_score": top_score,
+        "fold_score_std_tolerance": tol,
+        "candidates_within_1std": within_var,
+        "selected_model": selected,
+        "per_model": {
+            k: {
+                "score_mean": scores[k],
+                "score_std": stds[k],
+                "brier_mean": float(cv_results[k]["agg"]["brier_mean"]),
+                "complexity_rank": COMPLEXITY_RANK.get(k, 99),
+                "model_bytes": int(size_latency[k]["model_bytes"]),
+                "latency_ms_per_sample": float(size_latency[k]["latency_ms_per_sample"]),
+                "within_1std": k in within_var,
+            }
+            for k in learned_keys
+        },
+    }
+    return selected, info
+
+
+def _evaluate_skin_temp_failure(
+    best_model_key: str,
+    best_model: Any,
+    best_scaler: StandardScaler | None,
+    X_test: np.ndarray,
+    y_test: np.ndarray,
+    feature_names: list[str],
+    rule_thr: float,
+    threshold: float,
+) -> dict[str, Any]:
+    """Explicitly quantify why substituting peripheral skin temp for core temp FAILS."""
+    bt_idx = feature_names.index("body_temp_c")
+    offset_results: list[dict[str, Any]] = []
+    for delta_c in (0.0, -1.5, -2.5, -3.0):
+        X_sub = X_test.copy()
+        X_sub[:, bt_idx] = X_sub[:, bt_idx] + delta_c
+        p_sub = _predict_pos_prob(best_model_key, best_model, best_scaler, X_sub, feature_names, rule_thr)
+        m = _compute_binary_metrics(y_test, p_sub, threshold)
+        offset_results.append(
+            {
+                "skin_minus_core_offset_c": float(delta_c),
+                "recall": m["recall"],
+                "f1": m["f1"],
+                "fpr": m["fpr"],
+                "fn": m["fn"],
+                "brier": m["brier"],
+            }
+        )
+
+    run_df, run_meta = load_external_running_dataset()
+    probe_rows = {}
+    for label, bt_vals, rate in [
+        ("invalid_raw_skin_temp", run_df["skin_temp"].to_numpy(dtype=np.float64), 0.05),
+        ("held_core_38_5c", np.full(len(run_df), 38.5, dtype=np.float64), 0.08),
+    ]:
+        arr = np.column_stack(
+            [
+                bt_vals,
+                run_df["dry_temp"].to_numpy(dtype=np.float64),
+                np.full(len(run_df), rate, dtype=np.float64),
+                run_df["heart_rate"].to_numpy(dtype=np.float64),
+                run_df["heart_rate"].to_numpy(dtype=np.float64) - 67.0,
+            ]
+        )
+        probs = _predict_pos_prob(best_model_key, best_model, best_scaler, arr, feature_names, rule_thr)
+        km = run_df["kilometer"].to_numpy()
+        probe_rows[label] = {
+            "mean_p_elevated_all": float(np.mean(probs)),
+            "mean_p_elevated_km1": float(np.mean(probs[km == 1])),
+            "mean_p_elevated_km10": float(np.mean(probs[km == 10])),
+            "pct_flagged_elevated": float(np.mean(probs >= threshold) * 100.0),
+        }
+
+    return {
+        "warning": "DO NOT substitute peripheral skin temperature for core body_temp_c without a validated skin-to-core estimator.",
+        "model_evaluated": best_model_key,
+        "heldout_offset_simulation": offset_results,
+        "external_running_dataset": run_meta,
+        "external_running_probe": probe_rows,
+    }
 
 
 def _get_fold_arrays(
@@ -877,24 +1053,34 @@ def _write_model_card(payload: dict[str, Any], card_path: Path) -> Path:
     lines.append("# HeatGuard AI — Model Card")
     lines.append("")
     lines.append(
-        "> **CRITICAL DISCLAIMER (Rule 3):** This dataset is **synthetically generated, not clinically measured**. "
+        "> **CRITICAL DISCLAIMER (Rule 1 — SYNTHETIC DATA):** This dataset is **synthetically generated, not clinically measured**. "
         "All scores below — including near-100% CV and test scores — **do not show real-world or medical performance** "
         "and must **not** be used for clinical decisions or safety claims."
     )
     lines.append(">")
+    tg = payload["time_gap_summary"]
     lines.append(
-        "> **Target Stand-In Note:** The main target `elevated_risk = 1 if heat_stroke_risk_label >= 2 else 0` is a "
-        "**same-timestamp stand-in** for the patent's 10-minute-ahead prediction target because per-user time gaps "
-        "in this dataset are irregular and sparse (median `138.0` min; only `3.60%` ≤ 10 min). "
-        "`body_temp_c` is already an estimated core temperature — the patent's skin-to-core formula was **not** applied again."
+        f"> **No \"10 Minutes Ahead\" Claim:** Per-user time gaps are irregular and sparse "
+        f"(median `{tg['median_min']:.1f}` min; only `{tg['pct_le_10_min']:.2f}%` ≤ 10 min; sequence viable=`{tg['sequence_modeling_viable']}`). "
+        "This dataset **cannot** support a 10-minute-ahead prediction claim. "
+        "The target `elevated_risk = 1 if heat_stroke_risk_label >= 2 else 0` is a **same-timestamp stand-in**. "
+        "`body_temp_c` is already an estimated core temperature — no skin-to-core formula was applied again."
     )
     lines.append(">")
     lines.append(
-        "> **Offline Sandbox Package Note:** `xgboost`, `lightgbm`, `optuna`, `shap`, `torch`, `tensorflow`, and `pytest` "
-        "are not installed in this sandbox. Exact local implementations were used and labeled transparently: "
-        "`HistGradientBoostingClassifier` (d), seeded random-search tuner instead of Optuna (dev users only), "
-        "exact 2⁵=32 coalition marginal Shapley instead of the `shap` package, and pure-NumPy `EdgeMLP` (e) with exact "
-        "`5-24-12-1`, ReLU, sigmoid, class-weighted BCE, and validation-user early stopping."
+        "> **Patent PDF Status (Rule 2):** `docs/patent_application.pdf` is **not present** in this repository; "
+        "patent-tied constants remain **`PROVISIONAL`** in `docs/traceability.md` and `configs/default.yaml`."
+    )
+    lines.append(">")
+    lgbm_note = (
+        "`lightgbm` was installed and evaluated."
+        if payload.get("lgbm_available")
+        else "`lightgbm` is **not installed** in this environment; `HistGradientBoostingClassifier` was used as the gradient-boosted tree stand-in (d)."
+    )
+    lines.append(
+        f"> **Runtime / Optional Package Note:** {lgbm_note} `xgboost`, `optuna`, `shap`, `torch`, `tensorflow`, and `pytest` "
+        "are not installed here. Exact local implementations were used transparently: seeded random search (dev users only), "
+        "exact 2⁵=32 coalition marginal Shapley, and pure-NumPy `EdgeMLP` (5-24-12-1, ReLU, sigmoid, wBCE, early stopping)."
     )
     lines.append("")
 
@@ -909,7 +1095,22 @@ def _write_model_card(payload: dict[str, Any], card_path: Path) -> Path:
     lines.append(f"- **EdgeMLP final internal split (within dev users only):** 16 train / 4 val (`{payload['edge_mlp_final_val_users']}`)")
     lines.append("- **Scaler policy:** `StandardScaler` fit on training folds only (`models/scalers.json`).")
     lines.append("- **Split artifact:** `data/processed/splits.json` (verified disjoint by `assert_no_user_leakage`).")
-    lines.append(f"- **Model selection criterion (from CV only):** maximize `F2 - 0.05 * FPR` (recall prioritized, then false alarms). Selected: **{nice[best_key]}**.")
+    sel = payload["selection_details"]
+    lines.append(f"- **Model selection rule (dev CV only):** {sel['criterion']}. Top raw score: `{sel['top_raw_score_model']}` (`{sel['top_raw_score']:.4f}`, std `{sel['fold_score_std_tolerance']:.4f}`); within 1 std: `{sel['candidates_within_1std']}` -> **Selected: {nice[best_key]}**.")
+    lines.append("")
+    sel_rows = [
+        [
+            nice[k],
+            f"{sel['per_model'][k]['score_mean']:.4f} ± {sel['per_model'][k]['score_std']:.4f}",
+            "Yes" if sel["per_model"][k]["within_1std"] else "No",
+            str(sel["per_model"][k]["complexity_rank"]),
+            f"{sel['per_model'][k]['brier_mean']:.4f}",
+            f"{sel['per_model'][k]['model_bytes']:,} B",
+            f"{sel['per_model'][k]['latency_ms_per_sample']:.5f} ms",
+        ]
+        for k in ["logistic_regression", "edge_mlp", "hist_gradient_boosting", "random_forest"]
+    ]
+    lines.append(_md_table(["Model", "F2 - 0.05*FPR (CV)", "≤1 Std of Top", "Complexity", "Brier (CV)", "Artifact Size", "Latency/Row"], sel_rows))
     lines.append("")
 
     # 2. 5-Fold GroupKFold CV Results
@@ -1168,15 +1369,76 @@ def _write_model_card(payload: dict[str, Any], card_path: Path) -> Path:
     lines.append(_md_table(["Model", "CV Acc", "CV Macro-F1", "CV HS Recall", "Test Macro-F1", "Test HS Recall"], mc_rows))
     lines.append("")
 
-    # 11. Figures & Artifacts
-    lines.append("## 11. Saved Artifacts & Diagnostic Figures")
+    # 11. Skin-temperature stand-in failure test
+    stf = payload["skin_temp_failure"]
+    lines.append("## 11. Skin Temperature Stand-In Failure Test (DO NOT Silently Substitute)")
+    lines.append("")
+    lines.append(f"> **{stf['warning']}**")
+    lines.append("")
+    off_rows = [
+        [
+            f"{r['skin_minus_core_offset_c']:+.1f} °C",
+            f"{r['recall']:.4f}",
+            f"{r['f1']:.4f}",
+            f"{r['fpr']:.4f}",
+            str(r["fn"]),
+            f"{r['brier']:.4f}",
+        ]
+        for r in stf["heldout_offset_simulation"]
+    ]
+    lines.append(_md_table(["Simulated Skin−Core Offset", "Recall", "F1", "FPR", "Missed (FN)", "Brier"], off_rows))
+    lines.append("")
+    rp = stf["external_running_probe"]
+    lines.append(
+        f"**External unlabeled 10 km running check (`{stf['external_running_dataset']['source_file']}`, "
+        f"{stf['external_running_dataset']['rows']} rows, `skin_temp` only — NOT core temp):**"
+    )
+    lines.append("")
+    lines.append(
+        _md_table(
+            ["Probe Input", "Mean P(elevated) All", "km 1", "km 10", "% Flagged ≥ 0.50"],
+            [
+                [
+                    "Raw `skin_temp` (**INVALID proxy**)",
+                    f"{rp['invalid_raw_skin_temp']['mean_p_elevated_all']:.4f}",
+                    f"{rp['invalid_raw_skin_temp']['mean_p_elevated_km1']:.4f}",
+                    f"{rp['invalid_raw_skin_temp']['mean_p_elevated_km10']:.4f}",
+                    f"{rp['invalid_raw_skin_temp']['pct_flagged_elevated']:.1f}%",
+                ],
+                [
+                    "Held `body_temp_c = 38.5 °C` (control)",
+                    f"{rp['held_core_38_5c']['mean_p_elevated_all']:.4f}",
+                    f"{rp['held_core_38_5c']['mean_p_elevated_km1']:.4f}",
+                    f"{rp['held_core_38_5c']['mean_p_elevated_km10']:.4f}",
+                    f"{rp['held_core_38_5c']['pct_flagged_elevated']:.1f}%",
+                ],
+            ],
+        )
+    )
+    lines.append("")
+
+    # 12. INT8 edge export verification
+    ee = payload["edge_export"]
+    lines.append("## 12. INT8 Edge Model Export & Verification")
+    lines.append("")
+    lines.append(f"- **Header exported:** `{ee['header_path']}` (`{ee['raw_quantized_bytes']}` B raw INT8 weights+biases, `<10 kB`: `{ee['under_10kb_weights']}`)")
+    lines.append(f"- **Calibration users:** 16 train users only (`0` test users)")
+    lines.append(f"- **Float32 vs. INT8 binary agreement (5 held-out test users):** `{ee['prediction_agreement_pct']:.2f}%`")
+    lines.append(f"- **Mean / Max |p_float − p_int8|:** `{ee['mean_abs_prob_diff']:.5f}` / `{ee['max_abs_prob_diff']:.5f}`")
+    lines.append(f"- **Float32 F1 / Recall vs INT8 F1 / Recall:** `{ee['float_test_metrics']['f1']:.4f} / {ee['float_test_metrics']['recall']:.4f}` vs `{ee['int8_test_metrics']['f1']:.4f} / {ee['int8_test_metrics']['recall']:.4f}`")
+    lines.append(f"- **TFLite Micro tensor arena (< 20 kB):** **`{ee['tflm_tensor_arena_status']}`**")
+    lines.append("")
+
+    # 13. Figures & Artifacts
+    lines.append("## 13. Saved Artifacts & Diagnostic Figures")
     lines.append("")
     for p in payload["figures"]:
         lines.append(f"- [{Path(p).name}](figures/{Path(p).name})")
     lines.append("- Splits: `data/processed/splits.json`")
     lines.append("- Scalers: `models/scalers.json`")
-    lines.append("- Models: `models/logistic_regression.joblib`, `models/random_forest.joblib`, `models/hist_gradient_boosting.joblib`, `models/edge_mlp.json`")
+    lines.append(f"- Active models: `models/{best_key}.joblib`, `models/edge_mlp.json` *(unused candidate files not persisted)*")
     lines.append("- Metrics JSON: `reports/metrics_summary.json`")
+    lines.append("- Edge export summary: `reports/edge_export_summary.json`")
     lines.append("")
     lines.append("> **Reminder:** Synthetic dataset only — none of these metrics indicate real-world or clinical performance.")
     lines.append("")
@@ -1267,27 +1529,47 @@ def run_training_pipeline(config_path: Path | str = DEFAULT_CONFIG_PATH) -> dict
             f"| PR-AUC={agg['pr_auc_mean']:.4f} | Brier={agg['brier_mean']:.4f} | FP={agg['fp_sum']}"
         )
 
-    # Choose best learned model strictly from CV
-    learned_keys = ["logistic_regression", "random_forest", "hist_gradient_boosting", "edge_mlp"]
-    best_model_key = max(learned_keys, key=lambda k: cv_results[k]["selection_score"])
-    print(f"[SELECT] Best model from CV only: {best_model_key}")
+    # 0. Irregular time-gap check (explicitly rules out "10 minutes ahead")
+    _, _, time_gap_summary = analyze_user_time_gaps(
+        df, timestamp_format=config["data_validation"]["timestamp_format"]
+    )
+    lgbm_available = _check_lightgbm_available()
+    print(f"[INFO] Time-gap median={time_gap_summary['median_min']:.1f} min, <=10 min={time_gap_summary['pct_le_10_min']:.2f}%, sequence_viable={time_gap_summary['sequence_modeling_viable']}")
+    print(f"[INFO] LightGBM installed: {lgbm_available} (fallback: HistGradientBoostingClassifier)")
 
-    # 3. Fit final models on 20 dev users ONLY and save artifacts
+    # Choose best learned model strictly from CV (F2-0.05*FPR -> simplicity within 1 std -> Brier -> size -> speed)
+    learned_keys = ["logistic_regression", "random_forest", "hist_gradient_boosting", "edge_mlp"]
+
+    # 3. Fit final models on 20 dev users ONLY & measure size/latency
+    X_test = df_idx.loc[splits.test_record_ids, feature_names].to_numpy(dtype=np.float64)
+    y_test = df_idx.loc[splits.test_record_ids, "elevated_risk"].to_numpy(dtype=np.int64)
+    u_test = df_idx.loc[splits.test_record_ids, "user_id"].astype(str).to_numpy()
+
     fitted_models: dict[str, tuple[Any, StandardScaler | None]] = {}
+    size_latency: dict[str, dict[str, float]] = {}
     for model_key in ("rule_baseline", *learned_keys):
         model, scaler = _fit_final_model(
             model_key, cv_results[model_key]["best_params"], df_idx, splits, feature_names, "elevated_risk", seed
         )
         fitted_models[model_key] = (model, scaler)
-        if model_key == "edge_mlp":
-            model.save_json(models_dir / "edge_mlp.json")
-        elif model_key != "rule_baseline":
-            joblib.dump({"model": model, "scaler": scaler, "features": feature_names}, models_dir / f"{model_key}.joblib")
+        sz_b, lat_ms = _measure_size_and_latency(model_key, model, scaler, X_test, feature_names, rule_thr)
+        size_latency[model_key] = {"model_bytes": sz_b, "latency_ms_per_sample": lat_ms}
+
+    best_model_key, selection_details = _select_best_model(learned_keys, cv_results, size_latency)
+    print(f"[SELECT] Best model from CV + simplicity/Brier/size/speed: {best_model_key} (within 1 std: {selection_details['candidates_within_1std']})")
+
+    # Persist ONLY active artifacts: selected cloud model + edge_mlp.json (+ scalers.json already saved)
+    edge_model_to_save: EdgeMLP = fitted_models["edge_mlp"][0]
+    edge_model_to_save.save_json(models_dir / "edge_mlp.json")
+    best_m_obj, best_sc_obj = fitted_models[best_model_key]
+    if best_model_key != "edge_mlp":
+        joblib.dump({"model": best_m_obj, "scaler": best_sc_obj, "features": feature_names}, models_dir / f"{best_model_key}.joblib")
+
+    # Export INT8 edge model and verify parity against Float32 on held-out test users
+    edge_export_summary = export_edge_package(config_path)
+    print(f"[EXPORT] INT8 agreement={edge_export_summary['prediction_agreement_pct']:.2f}% | raw={edge_export_summary['raw_quantized_bytes']} B | max_diff={edge_export_summary['max_abs_prob_diff']:.5f}")
 
     # 4. Single final evaluation ONCE on the 5 held-out test users
-    X_test = df_idx.loc[splits.test_record_ids, feature_names].to_numpy(dtype=np.float64)
-    y_test = df_idx.loc[splits.test_record_ids, "elevated_risk"].to_numpy(dtype=np.int64)
-    u_test = df_idx.loc[splits.test_record_ids, "user_id"].astype(str).to_numpy()
     test_results: dict[str, Any] = {}
     test_per_user: dict[str, list[dict[str, Any]]] = {}
 
@@ -1380,6 +1662,11 @@ def run_training_pipeline(config_path: Path | str = DEFAULT_CONFIG_PATH) -> dict
     # 9. Secondary 4-class comparison
     secondary_mc = _run_secondary_multiclass(df_idx, splits, feature_names, seed)
 
+    # 9b. Skin-temperature stand-in failure test (NEVER silently substituted)
+    skin_temp_failure = _evaluate_skin_temp_failure(
+        best_model_key, best_m, best_sc, X_test, y_test, feature_names, rule_thr, threshold
+    )
+
     # 10. Leakage / near-100% investigation
     bt_neg = df.loc[df["elevated_risk"] == 0, "body_temp_c"]
     bt_pos = df.loc[df["elevated_risk"] == 1, "body_temp_c"]
@@ -1426,6 +1713,11 @@ def run_training_pipeline(config_path: Path | str = DEFAULT_CONFIG_PATH) -> dict
         "dev_pos_rate": float(df_idx.loc[splits.dev_record_ids, "elevated_risk"].mean()),
         "test_pos_rate": float(df_idx.loc[splits.test_record_ids, "elevated_risk"].mean()),
         "selected_best_model": best_model_key,
+        "selection_details": selection_details,
+        "lgbm_available": lgbm_available,
+        "time_gap_summary": time_gap_summary,
+        "skin_temp_failure": skin_temp_failure,
+        "edge_export": edge_export_summary,
         "rf_patent_un_tuned_cv": rf_ref_agg,
         "edge_mlp_n_params": edge_mlp_obj.n_parameters,
         "edge_mlp_best_epoch": edge_mlp_obj.best_epoch_,
@@ -1441,7 +1733,7 @@ def run_training_pipeline(config_path: Path | str = DEFAULT_CONFIG_PATH) -> dict
         "no_body_temp_cv": no_body_temp_cv,
         "secondary_multiclass": secondary_mc,
         "leakage_investigation": leakage_inv,
-        "figures": [str(p) for p in fig_paths],
+        "figures": [p.relative_to(PROJECT_ROOT).as_posix() if p.is_absolute() else str(p) for p in fig_paths],
     }
 
     save_json(payload, metrics_path)

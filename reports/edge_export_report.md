@@ -29,16 +29,16 @@
 
 | Metric | Float32 EdgeMLP | INT8 Quantized | Delta (INT8 − Float) |
 | --- | --- | --- | --- |
-| Recall | `0.9937` | `0.9905` | `-0.0032` |
-| Precision | `0.9968` | `0.9968` | `-0.0000` |
-| F1 | `0.9952` | `0.9936` | `-0.0016` |
-| PR-AUC | `0.9999` | `0.9999` | `-0.0000` |
-| ROC-AUC | `1.0000` | `1.0000` | `-0.0000` |
-| Brier | `0.0030` | `0.0030` | `+0.0000` |
+| Recall | `0.9968` | `0.9968` | `+0.0000` |
+| Precision | `0.9782` | `0.9782` | `+0.0000` |
+| F1 | `0.9874` | `0.9874` | `+0.0000` |
+| PR-AUC | `0.9997` | `0.9997` | `-0.0000` |
+| ROC-AUC | `0.9999` | `0.9999` | `-0.0000` |
+| Brier | `0.0056` | `0.0054` | `-0.0002` |
 
-- **Binary prediction agreement (threshold 0.50):** `99.91%`
-- **Mean abs probability diff |p_float − p_int8|:** `0.00043`
-- **Max abs probability diff |p_float − p_int8|:** `0.03462`
+- **Binary prediction agreement (threshold 0.50):** `100.00%`
+- **Mean abs probability diff |p_float − p_int8|:** `0.00065`
+- **Max abs probability diff |p_float − p_int8|:** `0.05083`
 
 ## 4. Artifact
 - [model_data.h](../firmware/model_data.h) — self-contained INT8 C header + `heatguard_edge_predict_int8()` + scaling constants.

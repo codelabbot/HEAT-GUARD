@@ -1,10 +1,12 @@
 # HeatGuard AI — Model Card
 
-> **CRITICAL DISCLAIMER (Rule 3):** This dataset is **synthetically generated, not clinically measured**. All scores below — including near-100% CV and test scores — **do not show real-world or medical performance** and must **not** be used for clinical decisions or safety claims.
+> **CRITICAL DISCLAIMER (Rule 1 — SYNTHETIC DATA):** This dataset is **synthetically generated, not clinically measured**. All scores below — including near-100% CV and test scores — **do not show real-world or medical performance** and must **not** be used for clinical decisions or safety claims.
 >
-> **Target Stand-In Note:** The main target `elevated_risk = 1 if heat_stroke_risk_label >= 2 else 0` is a **same-timestamp stand-in** for the patent's 10-minute-ahead prediction target because per-user time gaps in this dataset are irregular and sparse (median `138.0` min; only `3.60%` ≤ 10 min). `body_temp_c` is already an estimated core temperature — the patent's skin-to-core formula was **not** applied again.
+> **No "10 Minutes Ahead" Claim:** Per-user time gaps are irregular and sparse (median `138.0` min; only `3.60%` ≤ 10 min; sequence viable=`False`). This dataset **cannot** support a 10-minute-ahead prediction claim. The target `elevated_risk = 1 if heat_stroke_risk_label >= 2 else 0` is a **same-timestamp stand-in**. `body_temp_c` is already an estimated core temperature — no skin-to-core formula was applied again.
 >
-> **Offline Sandbox Package Note:** `xgboost`, `lightgbm`, `optuna`, `shap`, `torch`, `tensorflow`, and `pytest` are not installed in this sandbox. Exact local implementations were used and labeled transparently: `HistGradientBoostingClassifier` (d), seeded random-search tuner instead of Optuna (dev users only), exact 2⁵=32 coalition marginal Shapley instead of the `shap` package, and pure-NumPy `EdgeMLP` (e) with exact `5-24-12-1`, ReLU, sigmoid, class-weighted BCE, and validation-user early stopping.
+> **Patent PDF Status (Rule 2):** `docs/patent_application.pdf` is **not present** in this repository; patent-tied constants remain **`PROVISIONAL`** in `docs/traceability.md` and `configs/default.yaml`.
+>
+> **Runtime / Optional Package Note:** `lightgbm` is **not installed** in this environment; `HistGradientBoostingClassifier` was used as the gradient-boosted tree stand-in (d). `xgboost`, `optuna`, `shap`, `torch`, `tensorflow`, and `pytest` are not installed here. Exact local implementations were used transparently: seeded random search (dev users only), exact 2⁵=32 coalition marginal Shapley, and pure-NumPy `EdgeMLP` (5-24-12-1, ReLU, sigmoid, wBCE, early stopping).
 
 ## 1. Inputs, Exclusions & Split Protocol
 
@@ -16,7 +18,14 @@
 - **EdgeMLP final internal split (within dev users only):** 16 train / 4 val (`['USER_08', 'USER_09', 'USER_11', 'USER_24']`)
 - **Scaler policy:** `StandardScaler` fit on training folds only (`models/scalers.json`).
 - **Split artifact:** `data/processed/splits.json` (verified disjoint by `assert_no_user_leakage`).
-- **Model selection criterion (from CV only):** maximize `F2 - 0.05 * FPR` (recall prioritized, then false alarms). Selected: **b) Logistic Regression**.
+- **Model selection rule (dev CV only):** max(F2 - 0.05*FPR); within 1 fold-to-fold std of top score prefer simplest model, then lowest Brier, smallest size, fastest latency. Top raw score: `logistic_regression` (`0.9943`, std `0.0035`); within 1 std: `['logistic_regression', 'random_forest', 'hist_gradient_boosting', 'edge_mlp']` -> **Selected: b) Logistic Regression**.
+
+| Model | F2 - 0.05*FPR (CV) | ≤1 Std of Top | Complexity | Brier (CV) | Artifact Size | Latency/Row |
+| --- | --- | --- | --- | --- | --- | --- |
+| b) Logistic Regression | 0.9943 ± 0.0035 | Yes | 1 | 0.0041 | 1,506 B | 0.00015 ms |
+| e) Edge MLP (`5-24-12-1`, ReLU, sigmoid, wBCE) | 0.9943 ± 0.0035 | Yes | 2 | 0.0041 | 15,099 B | 0.00018 ms |
+| d) Gradient Boosting (`HistGradientBoosting`) | 0.9934 ± 0.0018 | Yes | 3 | 0.0038 | 522,580 B | 0.00358 ms |
+| c) Random Forest (200 trees, depth 12) | 0.9917 ± 0.0042 | Yes | 4 | 0.0046 | 1,008,749 B | 0.00927 ms |
 
 ## 2. 5-Fold GroupKFold Cross-Validation Results (20 Dev Users, Mean ± Std)
 
@@ -138,7 +147,34 @@
 | c) Random Forest (200 trees, depth 12) | 0.9789 ± 0.0053 | 0.9758 ± 0.0055 | 0.9730 ± 0.0191 | 0.9757 | 0.9667 |
 | d) Gradient Boosting (`HistGradientBoosting`) | 0.9772 ± 0.0029 | 0.9743 ± 0.0018 | 0.9752 ± 0.0162 | 0.9807 | 0.9833 |
 
-## 11. Saved Artifacts & Diagnostic Figures
+## 11. Skin Temperature Stand-In Failure Test (DO NOT Silently Substitute)
+
+> **DO NOT substitute peripheral skin temperature for core body_temp_c without a validated skin-to-core estimator.**
+
+| Simulated Skin−Core Offset | Recall | F1 | FPR | Missed (FN) | Brier |
+| --- | --- | --- | --- | --- | --- |
+| +0.0 °C | 0.9905 | 0.9936 | 0.0013 | 3 | 0.0035 |
+| -1.5 °C | 0.6667 | 0.8000 | 0.0000 | 105 | 0.0808 |
+| -2.5 °C | 0.4000 | 0.5714 | 0.0000 | 189 | 0.1651 |
+| -3.0 °C | 0.3778 | 0.5484 | 0.0000 | 196 | 0.1814 |
+
+**External unlabeled 10 km running check (`X-data1-1km.csv`, 700 rows, `skin_temp` only — NOT core temp):**
+
+| Probe Input | Mean P(elevated) All | km 1 | km 10 | % Flagged ≥ 0.50 |
+| --- | --- | --- | --- | --- |
+| Raw `skin_temp` (**INVALID proxy**) | 0.0033 | 0.0000 | 0.0181 | 0.1% |
+| Held `body_temp_c = 38.5 °C` (control) | 0.9214 | 0.7424 | 0.9900 | 97.0% |
+
+## 12. INT8 Edge Model Export & Verification
+
+- **Header exported:** `firmware/model_data.h` (`568` B raw INT8 weights+biases, `<10 kB`: `True`)
+- **Calibration users:** 16 train users only (`0` test users)
+- **Float32 vs. INT8 binary agreement (5 held-out test users):** `100.00%`
+- **Mean / Max |p_float − p_int8|:** `0.00065` / `0.05083`
+- **Float32 F1 / Recall vs INT8 F1 / Recall:** `0.9874 / 0.9968` vs `0.9874 / 0.9968`
+- **TFLite Micro tensor arena (< 20 kB):** **`UNVERIFIED — TensorFlow Lite Micro & physical ESP32 not present in sandbox`**
+
+## 13. Saved Artifacts & Diagnostic Figures
 
 - [cv_model_comparison.png](figures/cv_model_comparison.png)
 - [calibration_curve.png](figures/calibration_curve.png)
@@ -148,7 +184,8 @@
 - [per_user_test_results.png](figures/per_user_test_results.png)
 - Splits: `data/processed/splits.json`
 - Scalers: `models/scalers.json`
-- Models: `models/logistic_regression.joblib`, `models/random_forest.joblib`, `models/hist_gradient_boosting.joblib`, `models/edge_mlp.json`
+- Active models: `models/logistic_regression.joblib`, `models/edge_mlp.json` *(unused candidate files not persisted)*
 - Metrics JSON: `reports/metrics_summary.json`
+- Edge export summary: `reports/edge_export_summary.json`
 
 > **Reminder:** Synthetic dataset only — none of these metrics indicate real-world or clinical performance.

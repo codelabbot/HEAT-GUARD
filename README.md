@@ -12,7 +12,7 @@ Merged HeatGuard AI wearable prototype combining:
 
 ## Repository Structure
 ```text
-ml/           # data.py, features.py, training.py, optimize.py, evaluation.py, export.py, edge_mlp.py, dsp.py, alert_engine.py, tests/
+ml/           # data.py, features.py, train.py, optimize.py, evaluation.py, export.py, edge_mlp.py, dsp.py, alert_engine.py, tests/
 backend/      # app.py (FastAPI w/ Starlette fallback), common.py, mqtt_handler.py, sms_mock.py, services/, database/, tests/
 frontend/     # React (Vite) web app wired to backend API (synthetic-data banner + PROVISIONAL badge)
 firmware/     # ESP32-S3 dual-core PlatformIO project + model_data.h + non-blocking confirmed HW drivers
@@ -28,6 +28,7 @@ reports/      # data_audit.md, model_card.md, edge_export_report.md, optimizatio
 ### Python Backend & Tests (Target: Python 3.11; verified on Python 3.13.5)
 ```bash
 pip install -r requirements.txt
+python -m ml.train
 python -m backend.tests.run_all
 python -m ml.evaluation
 uvicorn backend.app:app --host 127.0.0.1 --port 8000 --reload

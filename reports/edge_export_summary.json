@@ -8,26 +8,26 @@
   "raw_quantized_bytes": 568,
   "raw_quantized_kb": 0.5546875,
   "under_10kb_weights": true,
-  "c_header_source_bytes": 6544,
+  "c_header_source_bytes": 6771,
   "float_test_metrics": {
-    "recall": 0.9936507936507937,
-    "precision": 0.9968152866242038,
-    "f1": 0.9952305246422893,
-    "pr_auc": 0.9999003545087999,
-    "roc_auc": 0.9999575019655341,
-    "brier": 0.00298980446407607
+    "recall": 0.9968253968253968,
+    "precision": 0.9781931464174455,
+    "f1": 0.9874213836477987,
+    "pr_auc": 0.9996965027680613,
+    "roc_auc": 0.9998682560931557,
+    "brier": 0.0055585318871175906
   },
   "int8_test_metrics": {
-    "recall": 0.9904761904761905,
-    "precision": 0.9968051118210862,
-    "f1": 0.9936305732484076,
-    "pr_auc": 0.9998801659972052,
-    "roc_auc": 0.9999532521620874,
-    "brier": 0.0030016799443058316
+    "recall": 0.9968253968253968,
+    "precision": 0.9781931464174455,
+    "f1": 0.9874213836477987,
+    "pr_auc": 0.9996783577348105,
+    "roc_auc": 0.9998661311914323,
+    "brier": 0.00538530345553817
   },
-  "max_abs_prob_diff": 0.03462056644952316,
-  "mean_abs_prob_diff": 0.00043295465568765694,
-  "prediction_agreement_pct": 99.90583804143127,
+  "max_abs_prob_diff": 0.05083448427360521,
+  "mean_abs_prob_diff": 0.000645135588918444,
+  "prediction_agreement_pct": 100.0,
   "header_path": "firmware/model_data.h",
   "calibration_users": [
     "USER_01",

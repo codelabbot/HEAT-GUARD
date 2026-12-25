@@ -66,6 +66,206 @@
   "dev_pos_rate": 0.29329608938547486,
   "test_pos_rate": 0.2966101694915254,
   "selected_best_model": "logistic_regression",
+  "selection_details": {
+    "criterion": "max(F2 - 0.05*FPR); within 1 fold-to-fold std of top score prefer simplest model, then lowest Brier, smallest size, fastest latency",
+    "top_raw_score_model": "logistic_regression",
+    "top_raw_score": 0.9943357888198238,
+    "fold_score_std_tolerance": 0.0035196293109839498,
+    "candidates_within_1std": [
+      "logistic_regression",
+      "random_forest",
+      "hist_gradient_boosting",
+      "edge_mlp"
+    ],
+    "selected_model": "logistic_regression",
+    "per_model": {
+      "logistic_regression": {
+        "score_mean": 0.9943357888198238,
+        "score_std": 0.0035196293109839498,
+        "brier_mean": 0.0040723499955336515,
+        "complexity_rank": 1,
+        "model_bytes": 1506,
+        "latency_ms_per_sample": 0.0001526553676640808,
+        "within_1std": true
+      },
+      "random_forest": {
+        "score_mean": 0.9916950920974313,
+        "score_std": 0.004174513380646788,
+        "brier_mean": 0.0045866455276486594,
+        "complexity_rank": 4,
+        "model_bytes": 1008749,
+        "latency_ms_per_sample": 0.009271487759285046,
+        "within_1std": true
+      },
+      "hist_gradient_boosting": {
+        "score_mean": 0.9934100809887896,
+        "score_std": 0.0018296804675992972,
+        "brier_mean": 0.003788708555802036,
+        "complexity_rank": 3,
+        "model_bytes": 522580,
+        "latency_ms_per_sample": 0.0035752165721020823,
+        "within_1std": true
+      },
+      "edge_mlp": {
+        "score_mean": 0.9943212610017683,
+        "score_std": 0.003488417225268745,
+        "brier_mean": 0.004118442532064674,
+        "complexity_rank": 2,
+        "model_bytes": 15099,
+        "latency_ms_per_sample": 0.00017870056504083767,
+        "within_1std": true
+      }
+    }
+  },
+  "lgbm_available": false,
+  "time_gap_summary": {
+    "n_gaps": 4975,
+    "min_min": 4.0,
+    "p10_min": 24.0,
+    "p25_min": 59.0,
+    "median_min": 138.0,
+    "mean_min": 198.87477386934674,
+    "std_min": 195.51627982140033,
+    "p75_min": 271.0,
+    "p90_min": 456.0,
+    "p95_min": 598.0,
+    "max_min": 1621.0,
+    "count_le_10_min": 179,
+    "pct_le_10_min": 3.5979899497487438,
+    "count_le_15_min": 286,
+    "pct_le_15_min": 5.748743718592965,
+    "count_gt_60_min": 3711,
+    "pct_gt_60_min": 74.5929648241206,
+    "count_gt_180_min": 2012,
+    "pct_gt_180_min": 40.44221105527638,
+    "temp_rate_median_abs_err": 0.045603864734299504,
+    "temp_rate_mean_abs_err": 0.06520313949203801,
+    "temp_rate_max_abs_err": 0.7335000000000003,
+    "temp_rate_within_0_01_count": 664,
+    "temp_rate_within_0_01_pct": 13.34673366834171,
+    "temp_rate_pearson_r": 0.32518350407209395,
+    "sequence_modeling_viable": false,
+    "recommendation": "Do NOT build sequence models or 'risk in the next 10 minutes' labels from these timestamps. Readings are randomly assigned to users with irregular, sparse per-user gaps."
+  },
+  "skin_temp_failure": {
+    "warning": "DO NOT substitute peripheral skin temperature for core body_temp_c without a validated skin-to-core estimator.",
+    "model_evaluated": "logistic_regression",
+    "heldout_offset_simulation": [
+      {
+        "skin_minus_core_offset_c": 0.0,
+        "recall": 0.9904761904761905,
+        "f1": 0.9936305732484076,
+        "fpr": 0.0013386880856760374,
+        "fn": 3,
+        "brier": 0.0034730193506758633
+      },
+      {
+        "skin_minus_core_offset_c": -1.5,
+        "recall": 0.6666666666666666,
+        "f1": 0.8,
+        "fpr": 0.0,
+        "fn": 105,
+        "brier": 0.08075874665521923
+      },
+      {
+        "skin_minus_core_offset_c": -2.5,
+        "recall": 0.4,
+        "f1": 0.5714285714285714,
+        "fpr": 0.0,
+        "fn": 189,
+        "brier": 0.1650900692113458
+      },
+      {
+        "skin_minus_core_offset_c": -3.0,
+        "recall": 0.37777777777777777,
+        "f1": 0.5483870967741935,
+        "fpr": 0.0,
+        "fn": 196,
+        "brier": 0.1814296946758962
+      }
+    ],
+    "external_running_dataset": {
+      "source_file": "X-data1-1km.csv",
+      "rows": 700,
+      "columns": 13,
+      "null_count": 0,
+      "n_trials": 70,
+      "has_target_label": false,
+      "has_core_temp": false,
+      "warning": "skin_temp is peripheral skin temperature, NOT core body_temp_c."
+    },
+    "external_running_probe": {
+      "invalid_raw_skin_temp": {
+        "mean_p_elevated_all": 0.0032893451883856807,
+        "mean_p_elevated_km1": 6.251845387031181e-06,
+        "mean_p_elevated_km10": 0.01806916346969719,
+        "pct_flagged_elevated": 0.14285714285714285
+      },
+      "held_core_38_5c": {
+        "mean_p_elevated_all": 0.9214060330048924,
+        "mean_p_elevated_km1": 0.7424189503506635,
+        "mean_p_elevated_km10": 0.9900072114610404,
+        "pct_flagged_elevated": 97.0
+      }
+    }
+  },
+  "edge_export": {
+    "tensorflow_available": false,
+    "tflite_flatbuffer_generated": false,
+    "tflm_tensor_arena_status": "UNVERIFIED \u2014 TensorFlow Lite Micro & physical ESP32 not present in sandbox",
+    "representative_dataset_source": "edge_mlp_final_train_users (16 dev users only; 0 test users)",
+    "representative_samples": 400,
+    "n_parameters": 457,
+    "raw_quantized_bytes": 568,
+    "raw_quantized_kb": 0.5546875,
+    "under_10kb_weights": true,
+    "c_header_source_bytes": 6771,
+    "float_test_metrics": {
+      "recall": 0.9968253968253968,
+      "precision": 0.9781931464174455,
+      "f1": 0.9874213836477987,
+      "pr_auc": 0.9996965027680613,
+      "roc_auc": 0.9998682560931557,
+      "brier": 0.0055585318871175906
+    },
+    "int8_test_metrics": {
+      "recall": 0.9968253968253968,
+      "precision": 0.9781931464174455,
+      "f1": 0.9874213836477987,
+      "pr_auc": 0.9996783577348105,
+      "roc_auc": 0.9998661311914323,
+      "brier": 0.00538530345553817
+    },
+    "max_abs_prob_diff": 0.05083448427360521,
+    "mean_abs_prob_diff": 0.000645135588918444,
+    "prediction_agreement_pct": 100.0,
+    "header_path": "firmware/model_data.h",
+    "calibration_users": [
+      "USER_01",
+      "USER_02",
+      "USER_03",
+      "USER_04",
+      "USER_05",
+      "USER_06",
+      "USER_07",
+      "USER_12",
+      "USER_13",
+      "USER_14",
+      "USER_15",
+      "USER_18",
+      "USER_19",
+      "USER_22",
+      "USER_23",
+      "USER_25"
+    ],
+    "test_users": [
+      "USER_10",
+      "USER_16",
+      "USER_17",
+      "USER_20",
+      "USER_21"
+    ]
+  },
   "rf_patent_un_tuned_cv": {
     "recall_mean": 0.9913204269598339,
     "recall_std": 0.0044188392146743884,
@@ -2506,11 +2706,11 @@
     "explanation": "No target/actuator or user leakage is present. Near-100% scores occur because the synthetic dataset generates tightly separated class-conditioned clusters across all 5 physiological inputs."
   },
   "figures": [
-    "C:\\Users\\gamin\\.gemini\\antigravity\\scratch\\heatguard-ai\\reports\\figures\\cv_model_comparison.png",
-    "C:\\Users\\gamin\\.gemini\\antigravity\\scratch\\heatguard-ai\\reports\\figures\\calibration_curve.png",
-    "C:\\Users\\gamin\\.gemini\\antigravity\\scratch\\heatguard-ai\\reports\\figures\\feature_importance_and_shap.png",
-    "C:\\Users\\gamin\\.gemini\\antigravity\\scratch\\heatguard-ai\\reports\\figures\\sfinal_alert_bands.png",
-    "C:\\Users\\gamin\\.gemini\\antigravity\\scratch\\heatguard-ai\\reports\\figures\\robustness_noise_missing.png",
-    "C:\\Users\\gamin\\.gemini\\antigravity\\scratch\\heatguard-ai\\reports\\figures\\per_user_test_results.png"
+    "reports/figures/cv_model_comparison.png",
+    "reports/figures/calibration_curve.png",
+    "reports/figures/feature_importance_and_shap.png",
+    "reports/figures/sfinal_alert_bands.png",
+    "reports/figures/robustness_noise_missing.png",
+    "reports/figures/per_user_test_results.png"
   ]
 }
