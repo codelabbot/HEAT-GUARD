@@ -24,6 +24,7 @@ uvicorn==0.54.0
 # Optional / recommended for local Python 3.11 deployment
 # fastapi==0.115.12
 # pydantic==2.11.3
+# sqlalchemy==2.0.38
 # pytest==8.3.5
 # paho-mqtt==2.1.0
 # lightgbm==4.6.0

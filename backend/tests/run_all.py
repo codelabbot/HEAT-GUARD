@@ -25,6 +25,7 @@ TEST_MODULES = [
     "ml.tests.test_alert_engine",
     "ml.tests.test_evaluation",
     "backend.tests.test_backend",
+    "backend.tests.test_safety_and_security",
     "backend.tests.test_calibration",
     "backend.tests.test_feedback",
 ]

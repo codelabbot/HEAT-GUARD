@@ -1,9 +1,9 @@
-"""Local-broker MQTT telemetry handler for HeatGuard AI.
+"""Local-broker MQTT telemetry handler routed through the SINGLE AlertEngine.
 
-Subscribes to `heatguard/+/telemetry`, validates the exact 5-feature payload,
-runs the canonical cloud model (`models/logistic_regression.joblib`), publishes
-JSON alerts to `heatguard/{device_id}/alert`, and triggers the credential-free
-MockSMSClient on `CRITICAL_SOS` (>= 0.85).
+Subscribes to `heatguard/+/telemetry`, validates payload (imputing missing non-core
+sensors via train-only medians and rejecting leakage/skin_temp stand-ins), runs
+EdgeMLP + cloud model (with offline/error fallback) via `HeatGuardRuntime`,
+publishes JSON alerts to `heatguard/{device_id}/alert`, and triggers mock SMS.
 """
 
 from __future__ import annotations
@@ -12,12 +12,11 @@ import json
 from pathlib import Path
 from typing import Any, Callable
 
+from backend.app import HeatGuardRuntime
 from backend.common import (
     DEFAULT_CLOUD_MODEL_PATH,
     SYNTHETIC_DISCLAIMER,
-    HeatGuardPredictor,
     PayloadValidationError,
-    validate_predict_payload,
 )
 from backend.sms_mock import MockSMSClient
 
@@ -25,23 +24,29 @@ PublishFn = Callable[[str, str], Any]
 
 
 class MQTTHandler:
-    """Stateful MQTT telemetry processor with local validation, scoring, and mock SMS."""
+    """Stateful MQTT processor delegating fusion & alert stages to HeatGuardRuntime."""
 
     def __init__(
         self,
         model_path: Path = DEFAULT_CLOUD_MODEL_PATH,
         sms_client: MockSMSClient | None = None,
         publish_fn: PublishFn | None = None,
+        runtime: HeatGuardRuntime | None = None,
+        db_path: Path | str = ":memory:",
     ) -> None:
-        self.predictor = HeatGuardPredictor(model_path)
-        self.sms = sms_client if sms_client is not None else MockSMSClient()
+        self.runtime = runtime or HeatGuardRuntime(
+            cloud_model_path=model_path,
+            sms_client=sms_client,
+            db_path=db_path,
+        )
+        self.sms = self.runtime.sms
         self.publish_fn = publish_fn
         self.processed_count = 0
         self.error_count = 0
         self.published_events: list[tuple[str, dict[str, Any]]] = []
 
     def handle_message(self, topic: str, payload_bytes: bytes | str) -> dict[str, Any]:
-        """Validate one MQTT telemetry message, score it, emit alert, and trigger mock SMS."""
+        """Validate one MQTT telemetry message, fuse via AlertEngine, emit alert, mock SMS."""
         try:
             text = payload_bytes.decode("utf-8") if isinstance(payload_bytes, (bytes, bytearray)) else str(payload_bytes)
             body = json.loads(text)
@@ -54,26 +59,17 @@ class MQTTHandler:
             body = {**body, "device_id": parts[1]}
 
         try:
-            device_id, x_row, _ = validate_predict_payload(body)
+            pred = self.runtime.predict_payload(body, source="mqtt")
         except PayloadValidationError as exc:
             self.error_count += 1
             return {"ok": False, "topic": topic, "error": str(exc), "disclaimer": SYNTHETIC_DISCLAIMER}
 
-        pred = self.predictor.predict(x_row)
-        sms_receipt = None
-        if pred["sms_should_trigger"]:
-            sms_receipt = self.sms.send_alert(device_id, pred["alert_band"], pred["probability"])
-
-        alert_topic = f"heatguard/{device_id}/alert"
+        alert_topic = f"heatguard/{pred['device_id']}/alert"
         out_msg: dict[str, Any] = {
             "ok": True,
-            "device_id": device_id,
             "source_topic": topic,
             "alert_topic": alert_topic,
-            "cloud_model": self.predictor.model_name,
             **pred,
-            "sms": sms_receipt,
-            "disclaimer": SYNTHETIC_DISCLAIMER,
         }
         self.processed_count += 1
         self.published_events.append((alert_topic, out_msg))

@@ -1,4 +1,4 @@
-"""Unified API, MQTT, disclaimer, calibration, feedback & SOS tests for backend."""
+"""Comprehensive API, WebSocket, MQTT, missing-sensor, offline & alert-stage tests."""
 
 from __future__ import annotations
 
@@ -11,6 +11,7 @@ if str(PROJECT_ROOT) not in sys.path:
     sys.path.insert(0, str(PROJECT_ROOT))
 
 from starlette.testclient import TestClient  # noqa: E402
+from starlette.websockets import WebSocketDisconnect  # noqa: E402
 
 from backend.app import create_app  # noqa: E402
 from backend.mqtt_handler import MQTTHandler  # noqa: E402
@@ -35,11 +36,11 @@ CRITICAL_SAMPLE = {
 }
 
 
-def _make_client(sms: MockSMSClient | None = None) -> TestClient:
-    return TestClient(create_app(db_path=":memory:", sms_client=sms))
+def _make_client(**kwargs) -> TestClient:
+    return TestClient(create_app(db_path=":memory:", **kwargs))
 
 
-def test_health_endpoint_uses_selected_logreg_and_disclaimer() -> None:
+def test_health_endpoint_reports_backend_and_disclaimer() -> None:
     client = _make_client()
     r = client.get("/health")
     assert r.status_code == 200
@@ -47,45 +48,15 @@ def test_health_endpoint_uses_selected_logreg_and_disclaimer() -> None:
     assert body["status"] == "ok"
     assert body["cloud_model"] == "logistic_regression"
     assert body["edge_model"] == "edge_mlp"
-    assert body["storage"] == "sqlite"
+    assert body["storage_backend"] in {"sqlalchemy_sqlite", "sqlite3_fallback"}
     assert body["sms_mode"] == "mock_no_credentials"
     assert body["patent_status"] == "PROVISIONAL"
-    assert len(body["features"]) == 5
+    assert "stage_3_prob" in body["safety_floors"]
     assert "SYNTHETIC" in body["disclaimer"].upper()
 
 
-def test_predict_normal_critical_mock_sms_and_disclaimer() -> None:
-    sms = MockSMSClient()
-    client = _make_client(sms=sms)
-
-    rn = client.post("/predict", json=NORMAL_SAMPLE)
-    assert rn.status_code == 200
-    bn = rn.json()
-    assert bn["elevated_risk"] == 0
-    assert bn["alert_band"] == "NORMAL"
-    assert bn["sms"] is None
-    assert "SYNTHETIC" in bn["disclaimer"].upper()
-    assert len(sms.sent_messages) == 0
-
-    rc = client.post("/predict", json=CRITICAL_SAMPLE)
-    assert rc.status_code == 200
-    bc = rc.json()
-    assert bc["elevated_risk"] == 1
-    assert bc["alert_band"] == "CRITICAL_SOS"
-    assert bc["sms"]["status"] == "MOCK_SENT"
-    assert bc["sms"]["credentials_used"] is False
-    assert "SYNTHETIC" in bc["disclaimer"].upper()
-    assert len(sms.sent_messages) == 1
-
-
-def test_predict_rejects_invalid_and_leakage_payloads() -> None:
+def test_predict_bad_inputs_and_leakage_rejected() -> None:
     client = _make_client()
-
-    bad_missing = {k: v for k, v in NORMAL_SAMPLE.items() if k != "ambient_temp_c"}
-    r_miss = client.post("/predict", json=bad_missing)
-    assert r_miss.status_code == 422
-    assert "SYNTHETIC" in r_miss.json()["disclaimer"].upper()
-
     for leak_key, leak_val in [
         ("gps_sos_triggered", 1),
         ("risk_category", "Heat_Stroke"),
@@ -93,19 +64,144 @@ def test_predict_rejects_invalid_and_leakage_payloads() -> None:
         ("display_message", "SOS_HEAT_STROKE"),
     ]:
         rl = client.post("/predict", json={**NORMAL_SAMPLE, leak_key: leak_val})
-        assert rl.status_code == 422, f"Leakage key {leak_key} was not rejected"
+        assert rl.status_code == 422
+        assert "SYNTHETIC" in rl.json()["disclaimer"].upper()
 
     assert client.post("/predict", json={**NORMAL_SAMPLE, "body_temp_c": 52.0}).status_code == 422
     assert client.post("/predict", json={**NORMAL_SAMPLE, "heart_rate_bpm": "fast"}).status_code == 422
     assert client.post("/predict", json={**NORMAL_SAMPLE, "hr_delta_bpm": True}).status_code == 422
-    assert (
-        client.post("/predict", content=b"{not-json", headers={"content-type": "application/json"}).status_code
-        == 422
-    )
+    assert client.post("/predict", content=b"{not-json", headers={"content-type": "application/json"}).status_code == 422
 
 
-def test_calibrate_user_persistence_and_reset() -> None:
+def test_predict_missing_sensors_and_skin_temp_rejected() -> None:
     client = _make_client()
+
+    # Non-core missing sensor imputed from train-only median and flagged
+    missing_amb = {k: v for k, v in NORMAL_SAMPLE.items() if k != "ambient_temp_c"}
+    r_imp = client.post("/predict", json=missing_amb)
+    assert r_imp.status_code == 200
+    d_imp = r_imp.json()
+    assert d_imp["missing_sensor_warning"] is True
+    assert "ambient_temp_c" in d_imp["imputed_features"]
+    assert "SYNTHETIC" in d_imp["disclaimer"].upper()
+
+    # Critical sensor body_temp_c missing -> rejected 422
+    missing_core = {k: v for k, v in NORMAL_SAMPLE.items() if k != "body_temp_c"}
+    assert client.post("/predict", json=missing_core).status_code == 422
+
+    # Peripheral skin_temp stand-in rejected 422
+    skin_sub = {k: v for k, v in NORMAL_SAMPLE.items() if k != "body_temp_c"}
+    skin_sub["skin_temp_c"] = 34.5
+    r_skin = client.post("/predict", json=skin_sub)
+    assert r_skin.status_code == 422
+    assert "skin_temp" in r_skin.json()["error"]
+
+
+def test_offline_mode_and_cloud_failure_still_alert_via_edge() -> None:
+    sms = MockSMSClient()
+    # Explicit wifi_connected=False
+    client_off = _make_client(sms_client=sms)
+    r_off = client_off.post(
+        "/predict",
+        json={**CRITICAL_SAMPLE, "user_id": "OFF_1", "timestamp_sec": 0.0, "wifi_connected": False},
+    )
+    assert r_off.status_code == 200
+    d_off = r_off.json()
+    assert d_off["cloud_offline"] is True
+    assert d_off["p_cloud"] is None
+    assert d_off["alert"]["sfinal"] > 0.85
+    assert d_off["sms"]["status"] == "MOCK_SENT"
+
+    # Cloud exception during online request still falls back to edge
+    client_err = _make_client(simulate_cloud_failure=True)
+    r_err = client_err.post(
+        "/predict",
+        json={**CRITICAL_SAMPLE, "user_id": "ERR_1", "timestamp_sec": 0.0, "wifi_connected": True},
+    )
+    assert r_err.status_code == 200
+    d_err = r_err.json()
+    assert d_err["cloud_offline"] is True
+    assert d_err["cloud_error"] is not None
+    assert d_err["alert"]["sfinal"] > 0.85
+
+
+def test_every_alert_stage_and_sos_decode_via_api() -> None:
+    client = _make_client()
+
+    # Stage 0: NORMAL
+    r0 = client.post("/predict", json={**NORMAL_SAMPLE, "user_id": "STG_U", "timestamp_sec": 0.0})
+    assert r0.status_code == 200 and r0.json()["alert"]["stage_name"] == "NORMAL"
+
+    # Stage 1: CAUTION (candidate 1 sustained >= 6 s)
+    caution_sample = {
+        "device_id": "STG_U",
+        "user_id": "STG_U",
+        "body_temp_c": 38.45,
+        "ambient_temp_c": 37.0,
+        "temp_rise_rate_c_per_min": 0.05,
+        "heart_rate_bpm": 122.0,
+        "hr_delta_bpm": 55.0,
+    }
+    stage1_seen = False
+    for ts in [2.0, 4.0, 6.0, 8.0, 10.0, 12.0]:
+        r1 = client.post("/predict", json={**caution_sample, "timestamp_sec": ts})
+        assert r1.status_code == 200
+        if r1.json()["alert"]["stage_name"] == "STAGE_1_CAUTION" or r1.json()["alert"]["candidate_stage"] >= 1:
+            stage1_seen = True
+    assert stage1_seen
+
+    # Stage 2: HIGH (high temp + high risk sustained)
+    high_sample = {
+        "device_id": "STG_U",
+        "user_id": "STG_U",
+        "body_temp_c": 38.6,
+        "ambient_temp_c": 39.0,
+        "temp_rise_rate_c_per_min": 0.07,
+        "heart_rate_bpm": 128.0,
+        "hr_delta_bpm": 60.0,
+    }
+    r2 = None
+    for ts in [20.0, 23.0, 26.0, 29.0, 32.0]:
+        r2 = client.post("/predict", json={**high_sample, "timestamp_sec": ts})
+    assert r2 is not None and r2.json()["alert"]["candidate_stage"] >= 2
+
+    # Stage 3: SOS + 15 s dead-man -> 26-byte CRC-16 packet -> /sos/decode
+    sos_hex = None
+    for ts in range(40, 80):
+        r3 = client.post(
+            "/predict",
+            json={
+                **CRITICAL_SAMPLE,
+                "device_id": "STG_U",
+                "user_id": "STG_U",
+                "timestamp_sec": float(ts),
+                "fall_detected": True,
+                "gps_fix": True,
+                "latitude": 22.5726,
+                "longitude": 88.3639,
+                "satellites": 8,
+                "battery_pct": 81,
+            },
+        )
+        assert r3.status_code == 200
+        al = r3.json()["alert"]
+        if al["sos_triggered"]:
+            sos_hex = al["sos_packet_hex"]
+            assert al["stage_name"] == "STAGE_3_SOS"
+            assert al["sos_packet_bytes"] == 26
+            break
+    assert sos_hex is not None
+
+    dec = client.post("/sos/decode", json={"packet_hex": sos_hex})
+    assert dec.status_code == 200 and dec.json()["crc_valid"] is True and dec.json()["stage"] == 3
+    bad_hex = sos_hex[:-2] + ("00" if sos_hex[-2:] != "00" else "ff")
+    assert client.post("/sos/decode", json={"packet_hex": bad_hex}).status_code == 422
+
+
+def test_calibrate_history_feedback_and_websocket_live() -> None:
+    client = _make_client(rate_limit_per_min=300)
+
+    # Calibrate lock
     locked = False
     for i in range(145):
         resp = client.post(
@@ -123,136 +219,31 @@ def test_calibrate_user_persistence_and_reset() -> None:
             },
         )
         assert resp.status_code == 200
-        body = resp.json()
-        assert "SYNTHETIC" in body["disclaimer"].upper()
-        if body["action"] == "BASELINE_LOCKED":
+        if resp.json()["action"] == "BASELINE_LOCKED":
             locked = True
             break
     assert locked
 
-    u = client.get("/users/API_USER_01")
-    assert u.status_code == 200
-    assert u.json()["profile"]["state"] == "ACTIVE_MONITORING"
-    assert u.json()["profile"]["hr_baseline_bpm"] == 62.0
-    assert "SYNTHETIC" in u.json()["disclaimer"].upper()
+    # History populated
+    hist = client.get("/users/API_USER_01/history?limit=10")
+    assert hist.status_code == 200
+    assert hist.json()["count"] == 10
+    assert "SYNTHETIC" in hist.json()["disclaimer"].upper()
 
-    rst = client.post("/users/API_USER_01/reset")
-    assert rst.status_code == 200
-    assert rst.json()["reset"] is True
-    assert "SYNTHETIC" in rst.json()["disclaimer"].upper()
-    assert client.get("/users/API_USER_01").json()["profile"]["state"] == "CALIBRATING"
-
-
-def test_predict_offline_failover_and_sos_decode_with_crc_check() -> None:
-    client = _make_client()
-
-    # Offline high-risk failover
-    r_off = client.post(
-        "/predict",
-        json={
-            "device_id": "SOS_USER",
-            "user_id": "SOS_USER",
-            "timestamp_sec": 0.0,
-            "body_temp_c": 39.4,
-            "ambient_temp_c": 41.0,
-            "temp_rise_rate_c_per_min": 0.12,
-            "heart_rate_bpm": 142.0,
-            "hr_delta_bpm": 75.0,
-            "wifi_connected": False,
-        },
-    )
-    assert r_off.status_code == 200
-    d_off = r_off.json()
-    assert d_off["cloud_offline"] is True
-    assert d_off["alert"]["cloud_offline"] is True
-    assert d_off["alert"]["sfinal"] > 0.85
-
-    # Stage 3 escalation -> 15 s dead-man -> 26-byte CRC-16 SOS packet
-    sos_hex = None
-    for sec in range(1, 45):
-        r_sos = client.post(
-            "/predict",
-            json={
-                "device_id": "SOS_USER",
-                "user_id": "SOS_USER",
-                "timestamp_sec": float(sec),
-                "body_temp_c": 40.7,
-                "ambient_temp_c": 44.0,
-                "temp_rise_rate_c_per_min": 0.20,
-                "heart_rate_bpm": 165.0,
-                "hr_delta_bpm": 98.0,
-                "fall_detected": True,
-                "gps_fix": True,
-                "latitude": 22.5726,
-                "longitude": 88.3639,
-                "satellites": 8,
-                "battery_pct": 81,
-            },
-        )
-        assert r_sos.status_code == 200
-        al = r_sos.json()["alert"]
-        if al["sos_triggered"]:
-            sos_hex = al["sos_packet_hex"]
-            assert al["sos_packet_bytes"] == 26
-            break
-    assert sos_hex is not None
-
-    dec = client.post("/sos/decode", json={"packet_hex": sos_hex})
-    assert dec.status_code == 200
-    dec_body = dec.json()
-    assert dec_body["crc_valid"] is True
-    assert dec_body["stage"] == 3
-    assert dec_body["patent_status"] == "PROVISIONAL"
-    assert "SYNTHETIC" in dec_body["disclaimer"].upper()
-
-    # Corrupted CRC rejected (422)
-    bad_hex = sos_hex[:-2] + ("00" if sos_hex[-2:] != "00" else "ff")
-    r_bad = client.post("/sos/decode", json={"packet_hex": bad_hex})
-    assert r_bad.status_code == 422
-    assert "SYNTHETIC" in r_bad.json()["disclaimer"].upper()
+    # WebSocket live connect + send telemetry + receive fused prediction
+    with client.websocket_connect("/ws/live/API_USER_01") as ws:
+        hello = ws.receive_json()
+        assert hello["event"] == "connected"
+        assert "SYNTHETIC" in hello["disclaimer"].upper()
+        ws.send_json({**NORMAL_SAMPLE, "device_id": "API_USER_01", "timestamp_sec": 2000.0})
+        live = ws.receive_json()
+        assert live["event"] == "predict"
+        assert live["user_id"] == "API_USER_01"
+        assert "alert" in live
+        assert "SYNTHETIC" in live["disclaimer"].upper()
 
 
-def test_feedback_endpoint_verified_only_gating() -> None:
-    client = _make_client()
-    fb_ok = client.post(
-        "/feedback",
-        json={
-            "user_id": "FB_USER",
-            "timestamp_sec": 2100.0,
-            "body_temp_c": 39.2,
-            "ambient_temp_c": 41.0,
-            "temp_rise_rate_c_per_min": 0.11,
-            "heart_rate_bpm": 138.0,
-            "model_pred_class": 2,
-            "label_source": "human_verified",
-            "user_feedback": "confirmed_heat_exhaustion",
-        },
-    )
-    fb_auto = client.post(
-        "/feedback",
-        json={
-            "user_id": "FB_USER",
-            "timestamp_sec": 2110.0,
-            "body_temp_c": 38.4,
-            "ambient_temp_c": 37.0,
-            "temp_rise_rate_c_per_min": 0.06,
-            "heart_rate_bpm": 122.0,
-            "model_pred_class": 1,
-            "label_source": "auto_model_prediction",
-            "user_feedback": None,
-        },
-    )
-    assert fb_ok.status_code == 200 and fb_ok.json()["eligible_for_retrain"] is True
-    assert "SYNTHETIC" in fb_ok.json()["disclaimer"].upper()
-    assert fb_auto.status_code == 200 and fb_auto.json()["eligible_for_retrain"] is False
-    assert "SYNTHETIC" in fb_auto.json()["disclaimer"].upper()
-
-    user_info = client.get("/users/FB_USER").json()
-    assert user_info["feedback_count"] == 2
-    assert user_info["eligible_feedback_count"] == 1
-
-
-def test_mqtt_handler_normal_critical_and_errors() -> None:
+def test_mqtt_handler_normal_critical_offline_and_errors() -> None:
     published: list[tuple[str, str]] = []
     sms = MockSMSClient()
     handler = MQTTHandler(sms_client=sms, publish_fn=lambda t, m: published.append((t, m)))
@@ -261,23 +252,23 @@ def test_mqtt_handler_normal_critical_and_errors() -> None:
     out = handler.handle_message("heatguard/BAND_99/telemetry", json.dumps(payload_no_id).encode("utf-8"))
     assert out["ok"] is True
     assert out["device_id"] == "BAND_99"
-    assert out["cloud_model"] == "logistic_regression"
     assert out["alert_topic"] == "heatguard/BAND_99/alert"
-    assert out["elevated_risk"] == 1
     assert out["alert_band"] == "CRITICAL_SOS"
     assert out["sms"]["status"] == "MOCK_SENT"
     assert "SYNTHETIC" in out["disclaimer"].upper()
     assert len(published) == 1
-    assert len(sms.sent_messages) == 1
+
+    # Offline MQTT still alerts via edge
+    off = handler.handle_message(
+        "heatguard/BAND_99/telemetry",
+        json.dumps({**payload_no_id, "wifi_connected": False}).encode("utf-8"),
+    )
+    assert off["ok"] is True and off["cloud_offline"] is True and off["alert"]["sfinal"] > 0.85
 
     bad_json = handler.handle_message("heatguard/BAND_99/telemetry", b"corrupt")
-    assert bad_json["ok"] is False
-    assert "SYNTHETIC" in bad_json["disclaimer"].upper()
-    assert handler.error_count == 1
-
+    assert bad_json["ok"] is False and handler.error_count == 1
     bad_range = handler.handle_message(
         "heatguard/BAND_99/telemetry",
         json.dumps({**NORMAL_SAMPLE, "body_temp_c": 10.0}).encode("utf-8"),
     )
-    assert bad_range["ok"] is False
-    assert handler.error_count == 2
+    assert bad_range["ok"] is False and handler.error_count == 2

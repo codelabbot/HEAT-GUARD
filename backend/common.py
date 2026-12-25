@@ -88,19 +88,31 @@ def _parse_float(payload: dict[str, Any], key: str, lo: float, hi: float, defaul
     return val
 
 
-def validate_predict_payload(payload: Any) -> tuple[str, np.ndarray, dict[str, float]]:
-    """Strictly validate exact 5-feature telemetry payload; reject leakage/extra fields."""
+def load_train_medians(scalers_path: Path = DEFAULT_SCALERS_PATH) -> dict[str, float]:
+    """Load train-only medians (`dev_full`) from models/scalers.json for missing-sensor imputation."""
+    raw = json.loads(Path(scalers_path).read_text(encoding="utf-8"))
+    medians = raw["dev_full"]["train_median"]
+    return {name: float(val) for name, val in zip(raw["feature_names"], medians)}
+
+
+def validate_predict_payload(
+    payload: Any,
+    train_medians: dict[str, float] | None = None,
+    allow_missing_non_core: bool = True,
+) -> tuple[str, np.ndarray, dict[str, float], list[str]]:
+    """Validate 5-feature telemetry; reject leakage/extra/skin_temp; optionally impute non-core missing sensors."""
     if not isinstance(payload, dict):
         raise PayloadValidationError("Request body must be a JSON object.")
+
+    if "skin_temp" in payload or "skin_temp_c" in payload:
+        raise PayloadValidationError(
+            "Peripheral skin_temp cannot be substituted for core body_temp_c without a validated skin-to-core estimator."
+        )
 
     allowed_keys = set(REQUIRED_FEATURES) | {"device_id"}
     extra_keys = sorted(set(payload.keys()) - allowed_keys)
     if extra_keys:
         raise PayloadValidationError(f"Unexpected/disallowed fields rejected: {extra_keys}")
-
-    missing = [k for k in REQUIRED_FEATURES if k not in payload]
-    if missing:
-        raise PayloadValidationError(f"Missing required feature(s): {missing}")
 
     device_id = str(payload.get("device_id", "UNKNOWN_DEVICE")).strip()
     if not device_id or len(device_id) > 64:
@@ -108,13 +120,22 @@ def validate_predict_payload(payload: Any) -> tuple[str, np.ndarray, dict[str, f
 
     parsed: dict[str, float] = {}
     vals: list[float] = []
+    imputed: list[str] = []
     for key in REQUIRED_FEATURES:
         lo, hi = FEATURE_BOUNDS[key]
-        fval = _parse_float(payload, key, lo, hi)
+        is_absent = (key not in payload) or (payload[key] is None)
+        if is_absent:
+            if key != "body_temp_c" and allow_missing_non_core and train_medians and key in train_medians:
+                fval = float(train_medians[key])
+                imputed.append(key)
+            else:
+                raise PayloadValidationError(f"Missing required feature: '{key}'.")
+        else:
+            fval = _parse_float(payload, key, lo, hi)
         parsed[key] = fval
         vals.append(fval)
 
-    return device_id, np.asarray([vals], dtype=np.float64), parsed
+    return device_id, np.asarray([vals], dtype=np.float64), parsed, imputed
 
 
 def validate_calibrate_payload(payload: Any) -> dict[str, Any]:

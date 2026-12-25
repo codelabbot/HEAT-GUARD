@@ -34,13 +34,16 @@ python -m ml.evaluation
 uvicorn backend.app:app --host 127.0.0.1 --port 8000 --reload
 ```
 
-### API Endpoints (Every response includes `disclaimer`)
-- `GET /health` — runtime, active models (`logistic_regression`, `edge_mlp`), `PROVISIONAL` patent status
-- `GET /users/{user_id}` / `POST /users/{user_id}/reset` — SQLite-persisted user profile, alert state, feedback counts
+### API Endpoints (Every HTTP & WS message includes `disclaimer`)
+- `GET /health` — public liveness, active models, `storage_backend`, `auth_enabled`, `safety_floors`, `PROVISIONAL` patent status
+- `GET /users/{user_id}` / `GET /users/{user_id}/history` / `POST /users/{user_id}/reset` — SQLite-persisted profile, history, alert state, feedback counts
 - `POST /calibrate` — resting baseline calibration (settle skip, pause-on-move, safety override, lock)
-- `POST /predict` — strict 5-feature cloud + edge scoring, mock SMS, optional AlertEngine fusion & offline failover
-- `POST /feedback` — human-verified-only feedback logging (blocks auto-prediction self-poisoning)
+- `POST /predict` — single `AlertEngine` fusion, edge fallback on cloud/network failure, train-median imputation for missing non-core sensors (`skin_temp` rejected 422), mock SMS
+- `POST /feedback` — human-verified-only logging (never weakens thresholds below fixed safety floor)
 - `POST /sos/decode` — CRC-16 validation & decoding of 26-byte SOS packet hex
+- `WS /ws/live/{user_id}` — live telemetry & alert broadcast (optional `?api_key=` / `X-API-Key` auth)
+
+*(Security: set `HEATGUARD_API_KEYS` or `HEATGUARD_API_KEY` and `HEATGUARD_REQUIRE_AUTH=true` in environment — zero secrets in code. Rate limit configurable via `HEATGUARD_RATE_LIMIT_PER_MIN`, default `120`/min.)*
 
 ### React Frontend
 ```bash
