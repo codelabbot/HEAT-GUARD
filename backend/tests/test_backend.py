@@ -272,3 +272,28 @@ def test_mqtt_handler_normal_critical_offline_and_errors() -> None:
         json.dumps({**NORMAL_SAMPLE, "body_temp_c": 10.0}).encode("utf-8"),
     )
     assert bad_range["ok"] is False and handler.error_count == 2
+
+
+def test_model_info_and_simulator_heldout_only() -> None:
+    client = _make_client()
+    mi = client.get("/model/info")
+    assert mi.status_code == 200
+    body = mi.json()
+    assert body["selected_best_model"] == "logistic_regression"
+    assert len(body["test_users"]) == 5
+    assert body["edge_export"]["prediction_agreement_pct"] >= 99.0
+    assert "SYNTHETIC" in body["disclaimer"].upper()
+
+    su = client.get("/simulator/users")
+    assert su.status_code == 200
+    users = [u["user_id"] for u in su.json()["users"]]
+    assert len(users) == 5
+    assert "USER_01" not in users  # dev user must NOT be exposed for simulator replay
+
+    rows = client.get(f"/simulator/users/{users[0]}/rows?limit=5")
+    assert rows.status_code == 200
+    assert len(rows.json()["rows"]) == 5
+    assert "SYNTHETIC" in rows.json()["disclaimer"].upper()
+
+    # Dev user rejected
+    assert client.get("/simulator/users/USER_01/rows").status_code == 422

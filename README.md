@@ -14,7 +14,7 @@ Merged HeatGuard AI wearable prototype combining:
 ```text
 ml/           # data.py, features.py, train.py, optimize.py, evaluation.py, export.py, edge_mlp.py, dsp.py, alert_engine.py, tests/
 backend/      # app.py (FastAPI w/ Starlette fallback), common.py, mqtt_handler.py, sms_mock.py, services/, database/, tests/
-frontend/     # React (Vite) web app wired to backend API (synthetic-data banner + PROVISIONAL badge)
+frontend/     # React + TypeScript + Vite + Tailwind + Recharts web app (5 pages, dark/light, live WS)
 firmware/     # ESP32-S3 dual-core PlatformIO project + model_data.h + non-blocking confirmed HW drivers
 data/         # raw/ (synthetic xlsx), external/ (unlabeled X-data1-1km.csv), processed/ (user-disjoint splits.json)
 models/       # Active artifacts only: scalers.json, logistic_regression.joblib, edge_mlp.json

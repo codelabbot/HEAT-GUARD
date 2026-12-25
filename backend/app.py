@@ -155,6 +155,98 @@ class HeatGuardRuntime:
 
         self._cal_engines: dict[str, PersonalCalibrationEngine] = {}
         self._alert_engines: dict[str, AlertEngine] = {}
+        self._sim_cache: tuple[list[str], dict[str, list[dict[str, Any]]]] | None = None
+
+    def _load_simulator_data(self) -> tuple[list[str], dict[str, list[dict[str, Any]]]]:
+        if self._sim_cache is not None:
+            return self._sim_cache
+        import pandas as pd  # local import keeps startup lean
+
+        root = Path(__file__).resolve().parents[1]
+        splits = json.loads((root / "data" / "processed" / "splits.json").read_text(encoding="utf-8"))
+        test_users: list[str] = list(splits["test_users"])
+        df = pd.read_excel(root / "data" / "raw" / "heat_stroke_band__GOOD_dataset.xlsx", sheet_name="Sensor_Dataset")
+        df_test = df[df["user_id"].isin(test_users)].sort_values(["user_id", "timestamp", "record_id"])
+        by_user: dict[str, list[dict[str, Any]]] = {}
+        for uid in test_users:
+            sub = df_test[df_test["user_id"] == uid]
+            rows: list[dict[str, Any]] = []
+            for _, r in sub.iterrows():
+                rows.append(
+                    {
+                        "record_id": int(r["record_id"]),
+                        "timestamp": str(r["timestamp"]),
+                        "body_temp_c": float(r["body_temp_c"]),
+                        "ambient_temp_c": float(r["ambient_temp_c"]),
+                        "temp_rise_rate_c_per_min": float(r["temp_rise_rate_c_per_min"]),
+                        "heart_rate_bpm": float(r["heart_rate_bpm"]),
+                        "hr_delta_bpm": float(r["hr_delta_bpm"]),
+                        "activity_state": str(r["activity_state"]),
+                        "gps_fix": int(r["gps_satellites"]) >= 4,
+                        "latitude": float(r["gps_latitude"]),
+                        "longitude": float(r["gps_longitude"]),
+                        "satellites": int(r["gps_satellites"]),
+                        "battery_pct": int(r["battery_percent"]),
+                        "dataset_label_audit_only": int(r["heat_stroke_risk_label"]),
+                    }
+                )
+            by_user[uid] = rows
+        self._sim_cache = (test_users, by_user)
+        return self._sim_cache
+
+    def model_info_payload(self) -> dict[str, Any]:
+        root = Path(__file__).resolve().parents[1]
+        metrics = json.loads((root / "reports" / "metrics_summary.json").read_text(encoding="utf-8"))
+        edge = json.loads((root / "reports" / "edge_export_summary.json").read_text(encoding="utf-8"))
+        rob_path = root / "reports" / "robustness_and_running_audit.json"
+        robustness = json.loads(rob_path.read_text(encoding="utf-8")) if rob_path.exists() else None
+        return {
+            "selected_best_model": metrics["selected_best_model"],
+            "selection_details": metrics.get("selection_details"),
+            "feature_names": metrics["feature_names"],
+            "excluded_columns": metrics["excluded_columns"],
+            "dev_users": metrics["dev_users"],
+            "test_users": metrics["test_users"],
+            "dev_rows": metrics["dev_rows"],
+            "test_rows": metrics["test_rows"],
+            "lgbm_available": metrics.get("lgbm_available", False),
+            "time_gap_summary": metrics.get("time_gap_summary"),
+            "cv_results": {k: v["agg"] for k, v in metrics["cv_results"].items()},
+            "test_results": metrics["test_results"],
+            "test_per_user": metrics["test_per_user"],
+            "calibration": metrics["calibration"],
+            "alert_bands": metrics["alert_bands"],
+            "exact_shapley": metrics["exact_shapley"],
+            "skin_temp_failure": metrics.get("skin_temp_failure"),
+            "secondary_multiclass": metrics["secondary_multiclass"],
+            "leakage_investigation": metrics["leakage_investigation"],
+            "edge_export": edge,
+            "noise_stress_test": robustness.get("noise_stress_test") if robustness else None,
+            "patent_status": "PROVISIONAL",
+            "patent_note": PROVISIONAL_PATENT_NOTE,
+            "disclaimer": SYNTHETIC_DISCLAIMER,
+        }
+
+    def simulator_users_payload(self) -> dict[str, Any]:
+        users, by_user = self._load_simulator_data()
+        return {
+            "users": [{"user_id": u, "row_count": len(by_user[u])} for u in users],
+            "note": "Held-out test users ONLY (never used during training, tuning, or scaler fitting).",
+            "disclaimer": SYNTHETIC_DISCLAIMER,
+        }
+
+    def simulator_rows_payload(self, user_id: str, limit: int = 250) -> dict[str, Any]:
+        uid = validate_user_id(user_id)
+        users, by_user = self._load_simulator_data()
+        if uid not in users:
+            raise PayloadValidationError(f"User '{uid}' is not a held-out test user. Allowed: {users}")
+        rows = by_user[uid][: max(1, min(int(limit), 500))]
+        return {
+            "user_id": uid,
+            "total_rows": len(by_user[uid]),
+            "rows": rows,
+            "disclaimer": SYNTHETIC_DISCLAIMER,
+        }
 
     def get_cal_engine(self, user_id: str) -> PersonalCalibrationEngine:
         if user_id not in self._cal_engines:
@@ -338,6 +430,7 @@ class HeatGuardRuntime:
         resp: dict[str, Any] = {
             "device_id": device_id,
             "user_id": uid,
+            "inputs": parsed,
             "cloud_model": self.cloud_predictor.model_name,
             "p_edge": round(p_edge, 6),
             "p_cloud": round(p_cloud, 6) if p_cloud is not None else None,
@@ -549,6 +642,22 @@ def create_starlette_app(
         finally:
             runtime.ws_manager.disconnect(uid, websocket)
 
+    async def model_info(request: Request) -> JSONResponse:
+        return await _wrap(request, lambda _r: _async_json(runtime.model_info_payload()))
+
+    async def simulator_users(request: Request) -> JSONResponse:
+        return await _wrap(request, lambda _r: _async_json(runtime.simulator_users_payload()))
+
+    async def simulator_rows(request: Request) -> JSONResponse:
+        async def _go(r: Request) -> JSONResponse:
+            try:
+                lim = int(r.query_params.get("limit", "250"))
+                return JSONResponse(runtime.simulator_rows_payload(r.path_params["user_id"], limit=lim))
+            except (ValueError, PayloadValidationError) as exc:
+                return JSONResponse({"error": str(exc), "disclaimer": SYNTHETIC_DISCLAIMER}, status_code=422)
+
+        return await _wrap(request, _go)
+
     middleware = [
         Middleware(
             CORSMiddleware,
@@ -561,6 +670,9 @@ def create_starlette_app(
         middleware=middleware,
         routes=[
             Route("/health", health, methods=["GET"]),
+            Route("/model/info", model_info, methods=["GET"]),
+            Route("/simulator/users", simulator_users, methods=["GET"]),
+            Route("/simulator/users/{user_id}/rows", simulator_rows, methods=["GET"]),
             Route("/users/{user_id}", get_user, methods=["GET"]),
             Route("/users/{user_id}/history", get_history, methods=["GET"]),
             Route("/users/{user_id}/reset", reset_user, methods=["POST"]),
@@ -671,6 +783,18 @@ def create_fastapi_app(
     @app.get("/health")
     def health() -> dict[str, Any]:
         return runtime.health_payload("fastapi")
+
+    @app.get("/model/info", dependencies=[Depends(_guard)])
+    def model_info() -> dict[str, Any]:
+        return runtime.model_info_payload()
+
+    @app.get("/simulator/users", dependencies=[Depends(_guard)])
+    def simulator_users() -> dict[str, Any]:
+        return runtime.simulator_users_payload()
+
+    @app.get("/simulator/users/{user_id}/rows", dependencies=[Depends(_guard)])
+    def simulator_rows(user_id: str, limit: int = 250) -> dict[str, Any]:
+        return runtime.simulator_rows_payload(user_id, limit=limit)
 
     @app.get("/users/{user_id}", dependencies=[Depends(_guard)])
     def get_user(user_id: str) -> dict[str, Any]:
